@@ -115,14 +115,19 @@ $script:NetDayAcc = @{}
 $script:NetLastTotals = @{}
 Stop-NetSampler
 Set-NetConsumer 'persist' $true   # 重建 worker（真实应用里计时器也一并启动）
-Start-Sleep -Seconds 4
+# 固定 sleep 4 在无头环境下不稳定：worker 首帧需等 CIM 预热，偶发超过 4 秒导致
+# 队列为空、步骤 9 假失败。改为轮询等待首帧（最长 12 秒），拿到即继续。
+$deadline9 = (Get-Date).AddSeconds(12)
+while ((Get-Date) -lt $deadline9 -and $script:NetQueue.Count -lt 1) { Start-Sleep -Milliseconds 250 }
 $raw1 = $null
 if ($script:NetQueue.TryDequeue([ref]$raw1)) {
     $out.Add('  [raw] type=' + $raw1.GetType().Name + ' len=' + ([string]$raw1).Length + ' head=' + (([string]$raw1).Substring(0, [Math]::Min(300, ([string]$raw1).Length))))
+    # 窥探日志后必须放回队列：否则下面 Invoke-NetTick 拿到空队列，步骤 9 假失败（2.2.13 修复）。
+    [void]$script:NetQueue.Enqueue($raw1)
 }
 Invoke-NetTick
 $gotReal = @($script:UiPushed | Where-Object { $_.type -eq 'netSample' }).Count
-if ($gotReal -ge 1) { Ok ("真实 runspace 产出 $gotReal 个 netSample（JSON 入队 → 宿主解析 → 推送全链通）") } else { Bad '真实 runspace 4 秒内没有产出任何 netSample（采样器线程或队列有问题！）' }
+if ($gotReal -ge 1) { Ok ("真实 runspace 产出 $gotReal 个 netSample（JSON 入队 → 宿主解析 → 推送全链通）") } else { Bad '真实 runspace 12 秒等待窗口内没有产出任何 netSample（采样器线程或队列有问题！）' }
 $allReal = @($script:UiPushed | Where-Object { $_.type -eq 'netSample' })
 $anyIfs = $allReal | Where-Object { $_.sample -and @($_.sample.ifs).Count -ge 1 }
 if ($anyIfs) { Ok '真实样本带网卡列表（首帧 CIM 预热可能为空，后续帧有数）' } else {
@@ -194,6 +199,10 @@ function Get-NetIPAddress {
 $script:NetIpOwner = @{}
 $script:NetIpOwnerAt = $null
 $script:NetMeta[9] = @{ name = 'Radmin VPN'; kind = 'virtual' }
+# 步骤 9 末尾 Set-NetConsumer 'persist' 会移除 page 消费者；批次 D 依赖
+# Invoke-NetTick 推送 netSample（$wantUi 需 page 存在）。这里恢复 page，
+# 否则归因断言拿到空集合——是探针自身的环境缺陷，非产品代码问题。
+Set-NetConsumer 'page' $true
 $script:UiPushed.Clear() | Out-Null
 $connA = [ordered]@{ p = 100; n = 'alpha'; pr = 'TCP'; la = '192.168.1.5'; lp = 5000; ra = '203.0.113.9'; rp = 443; st = 'ESTABLISHED'; sv = 'HTTPS'; hn = '' }
 $connB = [ordered]@{ p = 200; n = 'beta'; pr = 'UDP'; la = '0.0.0.0'; lp = 5353; ra = '*'; rp = 0; st = ''; sv = 'mDNS'; hn = '' }

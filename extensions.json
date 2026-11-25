@@ -77,6 +77,61 @@
       }
     },
     {
+      "id": "traffic-monitor",
+      "name": "TrafficMonitor 任务栏网速",
+      "desc": "GPL-3.0 的开源任务栏网速工具。扩展中心下载一份固定的官方 Lite 便携包并只启动这份副本，提供任务栏/悬浮窗网速与多网卡选择；PerfCapture 不读取它的数据、不写进报告，不装驱动、不注入游戏。关闭扩展即结束本软件启动的进程。",
+      "category": "display",
+      "metrics": [
+        "任务栏实时网速"
+      ],
+      "depends": "由扩展中心下载官方固定版本 Lite 便携包（SHA-256 校验），无需管理员",
+      "size": "约 1 MB（下载）",
+      "permission": "不需要管理员；不装驱动、不注入游戏",
+      "platform": "Windows · x64",
+      "cost": "低",
+      "source": "TrafficMonitor V1.86 x64 Lite · 官方 GitHub Release（固定版本 + SHA-256）",
+      "version": "1.0.0",
+      "available": true,
+      "mode": "display-tool",
+      "detect": {
+        "process": []
+      },
+      "payload": "",
+      "lifecycle": {
+        "managed": true,
+        "ownsProcess": true,
+        "autoStart": false,
+        "stopOnDisable": true
+      },
+      "package": {
+        "kind": "nsis-zip",
+        "version": "1.86",
+        "sourceKind": "http",
+        "url": "https://github.com/zhongyang219/TrafficMonitor/releases/download/V1.86/TrafficMonitor_V1.86_x64_Lite.zip",
+        "urls": [
+          "https://ghproxy.net/https://github.com/zhongyang219/TrafficMonitor/releases/download/V1.86/TrafficMonitor_V1.86_x64_Lite.zip"
+        ],
+        "pageUrl": "https://github.com/zhongyang219/TrafficMonitor/releases",
+        "sha256": "D9774A64268F952B5CB88A1EEAD399F863F7D4AB64E945F19C096FED89CC1145",
+        "archiveName": "TrafficMonitor-1.86-x64-Lite.zip",
+        "maxBytes": 4194304,
+        "timeoutSec": 120,
+        "connectTimeoutSec": 15,
+        "stallTimeoutSec": 20,
+        "probeTimeoutMs": 6000,
+        "progressIntervalMs": 200,
+        "installerRelative": "TrafficMonitor\\TrafficMonitor.exe",
+        "installerSha256": "",
+        "installerKind": "portable",
+        "elevateInstall": false,
+        "requireSignature": false,
+        "processCommand": "{DIR}\\TrafficMonitor\\TrafficMonitor.exe",
+        "processArgs": "",
+        "verifyKind": "process",
+        "verifyTimeoutMs": 5000
+      }
+    },
+    {
       "id": "cpu-sensor",
       "name": "CPU 温度（厂商固件通道）",
       "desc": "读取主板/EC 固件通过 ACPI-WMI 暴露的只读温度接口。内置能力：无需安装、不捆绑任何驱动、不注入游戏。目前支持联想机型；其它品牌如实显示暂不可用，不用估算值或主板热区温度顶替。CPU 降频另走 Windows 系统日志，同属内置能力。",

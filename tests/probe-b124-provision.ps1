@@ -174,6 +174,20 @@ Assert (-not $badResult.ok -and $badResult.reason -eq 'hashMismatch') "校验失
 Assert ($badResult.rolledBack) '校验失败后执行回滚' '校验失败未回滚'
 Assert (-not (Test-Path $badDir)) '回滚后没有残留目标目录' '回滚后目标目录残留'
 
+# ---------- 2.2.14 批次 E：portable + process 校验的规格静态自检（不下载、不启动） ----------
+$tmEntry = @(Get-ExtensionRegistry) | Where-Object { $_.id -eq 'traffic-monitor' }
+$tmSpec = $null
+try { $tmSpec = New-ExtensionProvisionSpec $tmEntry 'install' } catch { }
+Assert ($tmSpec -and $tmSpec.installerKind -eq 'portable' -and $tmSpec.verifyKind -eq 'process') `
+    "TrafficMonitor 规格通过校验（portable/process）" "TrafficMonitor 规格未通过：$($tmSpec.installerKind)/$($tmSpec.verifyKind)"
+Assert ($tmSpec -and $tmSpec.sha256 -eq 'D9774A64268F952B5CB88A1EEAD399F863F7D4AB64E945F19C096FED89CC1145') `
+    '供应规格携带官方 SHA-256（不是空串）' '供应规格缺官方哈希'
+Assert ($tmSpec -and $tmSpec.elevateInstall -eq $false -and $tmSpec.requireSignature -eq $false) `
+    '供应规格不提 UAC、不依赖签名（以归档哈希为准）' 'portable 规格仍要求提权或签名'
+$provSrc = Get-Content -LiteralPath (Join-Path $root 'src\app\85-ExtensionProvision.ps1') -Raw -Encoding UTF8
+Assert ($provSrc -match "'portable'\s*\{" -and $provSrc -match 'portable-copy') `
+    'worker 内含 portable 安装分支（整目录复制，不跑安装器）' 'worker 缺 portable 分支'
+
 $va.Dispose(); $shm.Dispose()
 Write-Host "== B124–B127 通过 ==" -ForegroundColor Cyan
 if ($fail -gt 0) { exit 1 }

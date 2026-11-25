@@ -314,6 +314,7 @@ function Get-ExtensionStates {
             status = $state; reason = $reason; installedAt = $installedAt
             autoStart = $autoStart; installedVersion = $ownVersion; managed = [bool]$e.package
             builtin = [bool]$e.builtin
+            pageUrl = if ($e.package) { [string]$e.package.pageUrl } else { '' }
             note = $lastNote
         })
     }
@@ -861,8 +862,9 @@ function Enable-ExtensionCore([string]$Id) {
         $script:ExtIpc[$Id] = @{ startedAt = (Get-Date); pid = if ($p) { $p.Id } else { 0 } }
     }
     Set-ExtensionPersistState $Id 'enabled'
-    # 数据源仲裁：启用即把 FPS 源切到本扩展（PresentMon 的 ETW 会话由采样侧据此停掉）。
-    [void](Set-FpsSource $Id)
+    # 数据源仲裁：只有 datasource 类才切 FPS 源。展示型工具（TrafficMonitor）不产帧数据，
+    # 误切会让 PresentMon 被停掉而报告失去 FPS——2.2.14 注册时一并修正。
+    if ($e.category -eq 'datasource') { [void](Set-FpsSource $Id) }
     Send-ExtensionState $Id
     return $true
 }

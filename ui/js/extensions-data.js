@@ -31,6 +31,23 @@ window.PerfExtensions = [
     status: 'notInstalled'
   },
   {
+    id: 'traffic-monitor',
+    name: 'TrafficMonitor 任务栏网速',
+    desc: 'GPL-3.0 的开源任务栏网速工具。只启动扩展中心下载的那份官方 Lite 便携副本，不读取它的数据、不写入报告；关闭即结束进程。',
+    category: 'display',
+    metrics: ['任务栏实时网速'],
+    depends: '由扩展中心下载官方固定版本 Lite 便携包（SHA-256 校验），无需管理员',
+    size: '约 1 MB（下载）',
+    permission: '不需要管理员；不装驱动、不注入游戏',
+    platform: 'Windows · x64',
+    cost: '低',
+    source: 'TrafficMonitor V1.86 x64 Lite · 官方 GitHub Release（固定版本 + SHA-256）',
+    version: '1.0.0',
+    available: true,
+    managed: true,
+    status: 'notInstalled'
+  },
+  {
     id: 'cpu-sensor',
     name: 'CPU 温度（厂商固件通道）',
     desc: '读取主板/EC 固件通过 ACPI-WMI 暴露的只读温度接口。内置能力：无需安装、不捆绑驱动；目前支持联想机型，其它品牌如实显示暂不可用。',
@@ -42,6 +59,7 @@ window.PerfExtensions = [
     platform: 'Windows · 联想机型',
     cost: '极低（约 2 秒一次只读调用）',
     source: '厂商固件 · ACPI-WMI 只读接口',
+    available: true,
     status: 'enabled',
     builtin: true
   }

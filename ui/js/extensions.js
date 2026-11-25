@@ -203,7 +203,10 @@
     switch (s.status) {
       case 'notInstalled':
         box.appendChild(action(tx('extensions.oneClick', '一键启用'), 'oneClickEnableExtension', s.id, true));
-        box.appendChild(importButton(s.id)); break;
+        box.appendChild(importButton(s.id));
+        // 展示型外部工具的官方页始终可见：镜像不可达时用户能自己下载再「手动导入」。
+        if (s.pageUrl) box.appendChild(pageButton(s.id));
+        break;
       case 'installed':
         box.appendChild(action(tx('extensions.oneClick', '一键启用'), 'oneClickEnableExtension', s.id, true));
         box.appendChild(action(tx('extensions.uninstall', '卸载'), 'uninstallExtension', s.id)); break;

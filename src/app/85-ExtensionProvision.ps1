@@ -204,6 +204,10 @@ function Get-InstallerPlan([string]$Kind, [string]$Installer, [string]$ArgLine) 
         'script' {
             return @{ file = 'powershell.exe'; args = ('-NoProfile -ExecutionPolicy Bypass -File "' + $Installer + '"' + $extra); elevate = $false }
         }
+        'portable' {
+            # 便携包：没有安装器， worker 的 install 阶段改为整目录复制到 targetDir
+            return @{ file = ''; args = ''; elevate = $false; portable = $true }
+        }
         default {
             # nsis / inno / 其它可执行安装器
             return @{ file = $Installer; args = $ArgLine; elevate = $true }
@@ -631,10 +635,19 @@ try {
         $plan = Get-InstallerPlan ([string]$Spec.installerKind) $installer $installArgs
         # 提权：注册表没写就用安装器类型的默认值（msi / nsis / inno 需要，script 不需要）。
         $elevate = if ($null -ne $Spec.elevateInstall) { [bool]$Spec.elevateInstall } else { [bool]$plan.elevate }
-        $diagFacts['installer'] = [string]$plan.file + ' ' + [string]$plan.args
-        $proc = Start-ProvisionProcess $plan.file $plan.args $elevate $true
-        $code = $null
-        if ($proc) { $code = $proc.ExitCode }
+        if ([bool]$plan.portable) {
+            # 便携包：把已通过 SHA-256 的解包内容整目录复制进 targetDir，不跑安装器、不弹 UAC。
+            # 这里只用注册表里的 installerRelative 做存在性校验，不硬编码任何扩展名。
+            if (-not (Test-Path -LiteralPath $installer)) { return Fail-Step 'installerMissing' $installer $true }
+            Get-ChildItem -LiteralPath $workDir -Force | Copy-Item -Destination $targetDir -Recurse -Force
+            $code = 0
+            $diagFacts['installer'] = 'portable-copy'
+        } else {
+            $diagFacts['installer'] = [string]$plan.file + ' ' + [string]$plan.args
+            $proc = Start-ProvisionProcess $plan.file $plan.args $elevate $true
+            $code = $null
+            if ($proc) { $code = $proc.ExitCode }
+        }
         $diagFacts['installerExit'] = [string]$code
         # 成功码列表来自注册表；没配时按类型给默认（msi 的 3010 = 成功但需重启）。
         $successCodes = @($Spec.installSuccessCodes)
@@ -700,25 +713,44 @@ try {
         $lastReason = ''
         $hasReader = [bool](Get-Command Get-RtssFrameSnapshot -ErrorAction SilentlyContinue)
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
-        while ($sw.ElapsedMilliseconds -lt [int]$Spec.verifyTimeoutMs) {
-            Assert-NotCancelled
-            if ($hasReader) {
-                $snap = Get-RtssFrameSnapshot -ShmName ([string]$Spec.shmName)
-                $st = [string]$snap.reason
-                if ($st) { $lastReason = $st }
-                if (-not $st -or $st -in @('noEntry', 'noFrames', 'staleData')) { $ready = $true; break }
-                if ($st -in @('badSignature', 'oldVersion', 'badLayout', 'readException')) {
-                    # 结构不兼容不是「还没起来」，等再久也不会好：立即失败，别让用户干等 15 秒。
-                    $broken = $st; $brokenDetail = [string]$snap.detail; break
-                }
-            } else {
-                # 退化检查（无读取器）：至少确认共享内存对象存在
-                try {
-                    $m = [System.IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting([string]$Spec.shmName)
-                    $m.Dispose(); $ready = $true; break
-                } catch { }
+        $verifyKind = if ($Spec.verifyKind) { [string]$Spec.verifyKind } else { 'shm' }
+        if ($verifyKind -eq 'process') {
+            # 展示型外部工具（TrafficMonitor）：没有共享内存可读，只校验「自己拉的进程还活着 +
+            # 已安装副本的可执行文件存在」。不把「随便有个同名进程」当成功。
+            $exePath = Expand-Tmpl ([string]$Spec.processCommand) $tokens
+            while ($sw.ElapsedMilliseconds -lt [int]$Spec.verifyTimeoutMs) {
+                Assert-NotCancelled
+                $alive = $false
+                try { if ($startedProc -and -not $startedProc.HasExited) { $alive = $true } } catch { }
+                if ($alive -and (Test-Path -LiteralPath $exePath)) { $ready = $true; break }
+                Start-Sleep -Milliseconds 200
             }
-            Start-Sleep -Milliseconds 200
+            if (-not $ready) {
+                $diagFacts['runtime'] = 'processNotAliveOrMissing:' + $exePath
+                return Fail-Step 'processNotReady' ('进程未保持运行或副本文件缺失：' + $exePath) $true
+            }
+            $diagFacts['runtime'] = 'processAlive'
+        } else {
+            while ($sw.ElapsedMilliseconds -lt [int]$Spec.verifyTimeoutMs) {
+                Assert-NotCancelled
+                if ($hasReader) {
+                    $snap = Get-RtssFrameSnapshot -ShmName ([string]$Spec.shmName)
+                    $st = [string]$snap.reason
+                    if ($st) { $lastReason = $st }
+                    if (-not $st -or $st -in @('noEntry', 'noFrames', 'staleData')) { $ready = $true; break }
+                    if ($st -in @('badSignature', 'oldVersion', 'badLayout', 'readException')) {
+                        # 结构不兼容不是「还没起来」，等再久也不会好：立即失败，别让用户干等 15 秒。
+                        $broken = $st; $brokenDetail = [string]$snap.detail; break
+                    }
+                } else {
+                    # 退化检查（无读取器）：至少确认共享内存对象存在
+                    try {
+                        $m = [System.IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting([string]$Spec.shmName)
+                        $m.Dispose(); $ready = $true; break
+                    } catch { }
+                }
+                Start-Sleep -Milliseconds 200
+            }
         }
         if ($broken) {
             $diagFacts['runtime'] = Get-ShmFacts $lastReason
@@ -731,7 +763,7 @@ try {
             $diagFacts['runtime'] = $facts
             return Fail-Step 'shmNotReady' ('等待共享内存超时 ' + $Spec.verifyTimeoutMs + 'ms；' + $facts) $true
         }
-        $diagFacts['runtime'] = Get-ShmFacts $lastReason
+        if ($verifyKind -ne 'process') { $diagFacts['runtime'] = Get-ShmFacts $lastReason }
     } catch { return Fail-Stage 'verifyRuntime' $_.Exception.Message }
 
     # 成功：清解包中间产物，保留目标目录、已验证缓存与已启动进程。
@@ -802,19 +834,24 @@ function New-ExtensionProvisionSpec {
         processCommand = [string]$p.processCommand
         processArgs = [string]$p.processArgs
         shmName = [string]$Entry.shmName
+        verifyKind = if ($p.verifyKind) { [string]$p.verifyKind } else { 'shm' }
         verifyTimeoutMs = if ($p.verifyTimeoutMs) { [int]$p.verifyTimeoutMs } else { 15000 }
         cancelSignal = $script:ExtProvCancel
     }
 
     # 配置静态自检：在发命令前拦住「字段存在但为空」这类确定性故障。
     # processArgs / installArgs / installerSha256 留空是合法的，不在此处填假参数。
-    foreach ($need in 'sha256', 'installerRelative', 'processCommand', 'shmName') {
+    # shmName 只给共享内存型用；process 校验的展示型扩展没有共享内存对象
+    $needs = if ($spec.verifyKind -eq 'process') { @('sha256', 'installerRelative', 'processCommand') }
+             else { @('sha256', 'installerRelative', 'processCommand', 'shmName') }
+    foreach ($need in $needs) {
         if (-not $spec[$need]) { throw ('packageInvalid:' + $need) }
     }
     if (-not $spec.url -and -not $spec.urls.Count) { throw 'packageInvalid:url' }
     if ($spec.sha256 -notmatch '^[0-9A-Fa-f]{64}$') { throw 'packageInvalid:sha256Format' }
     if ($spec.installerSha256 -and $spec.installerSha256 -notmatch '^[0-9A-Fa-f]{64}$') { throw 'packageInvalid:installerSha256Format' }
-    if ($spec.installerKind -notin @('nsis', 'inno', 'msi', 'script')) { throw 'packageInvalid:installerKind' }
+    if ($spec.installerKind -notin @('nsis', 'inno', 'msi', 'script', 'portable')) { throw 'packageInvalid:installerKind' }
+    if ($spec.verifyKind -notin @('shm', 'process')) { throw 'packageInvalid:verifyKind' }
     if ($spec.timeoutSec -lt 1 -or $spec.timeoutSec -gt 600) { throw 'packageInvalid:timeoutSec' }
     if ($spec.connectTimeoutSec -lt 1 -or $spec.connectTimeoutSec -gt 120) { throw 'packageInvalid:connectTimeoutSec' }
     if ($spec.readTimeoutSec -lt 5 -or $spec.readTimeoutSec -gt 300) { throw 'packageInvalid:readTimeoutSec' }
@@ -995,7 +1032,8 @@ function Start-ExtensionCopy($Entry, [int]$ReadyWaitMs = 4000) {
         }
         # 启动前先撤掉旧的系统级注册：上次异常退出可能留下指向旧路径的 Vulkan 层项，
         # loader 会照着 JSON 去加载已不存在的 DLL。RTSS 起来后会按当前目录重新注册，清是安全的。
-        [void](Clear-ExtensionSystemTraces $Entry.id $dir)
+        $isDataSource = ([string]$Entry.category -eq 'datasource')
+        if ($isDataSource) { [void](Clear-ExtensionSystemTraces $Entry.id $dir) }
         $spec = New-ExtensionProvisionSpec $Entry 'restore'
         $tokens = @{ DIR = $dir; CACHE = $spec.cacheDir; ID = [string]$Entry.id; VERSION = [string]$spec.version }
         $cmd = Expand-ExtensionTemplate ([string]$spec.processCommand) $tokens
@@ -1006,7 +1044,11 @@ function Start-ExtensionCopy($Entry, [int]$ReadyWaitMs = 4000) {
         if (-not [string]::IsNullOrWhiteSpace($pargs)) { $params.ArgumentList = $pargs }
         $p = Start-Process @params
         $script:ExtProcesses[$Entry.id] = $p
-        $script:ExtIpc[$Entry.id] = @{ startedAt = (Get-Date); pid = [int]$p.Id; mode = 'managed-shm'; shmName = [string]$Entry.shmName }
+        if ($isDataSource) {
+            $script:ExtIpc[$Entry.id] = @{ startedAt = (Get-Date); pid = [int]$p.Id; mode = 'managed-shm'; shmName = [string]$Entry.shmName }
+        } else {
+            $script:ExtIpc[$Entry.id] = @{ startedAt = (Get-Date); pid = [int]$p.Id; mode = 'display-tool' }
+        }
         Set-ExtensionPersistState $Entry.id 'enabled' '' @{
             # 复用路径必须把安装信息带上：依赖探测与下次复用都依赖它，丢了就会判成「未安装」。
             installedPath    = $dir
@@ -1019,8 +1061,10 @@ function Start-ExtensionCopy($Entry, [int]$ReadyWaitMs = 4000) {
         }
         # 等共享内存真的建好再切数据源：刚拉起的进程还在初始化，立刻判会闪一下「读取失败」。
         # 看护重启走前台 tick，等待预算调短（1200ms），避免卡住主界面；正常启用仍用默认 4000ms。
-        [void](Wait-ExtensionReady $Entry $ReadyWaitMs)
-        [void](Set-FpsSource $Entry.id)
+        if ($isDataSource) {
+            [void](Wait-ExtensionReady $Entry $ReadyWaitMs)
+            [void](Set-FpsSource $Entry.id)
+        }
         Write-AppLog ('扩展随软件恢复（复用已安装副本，未重装）: ' + $Entry.id + '（pid=' + $p.Id + '）')
         return 'started'
     } catch {
@@ -1043,7 +1087,11 @@ function Start-EnabledExtensions {
             if ($bag.ContainsKey($e.id) -and $bag[$e.id] -isnot [string]) { $procId = [int]($bag[$e.id].installPid) }
             $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
             if ($proc) { $script:ExtProcesses[$e.id] = $proc }
-            [void](Set-FpsSource $e.id)
+            if ([string]$e.category -eq 'datasource') {
+                [void](Set-FpsSource $e.id)
+            } else {
+                $script:ExtIpc[$e.id] = @{ startedAt = (Get-Date); pid = $procId; mode = 'display-tool' }
+            }
             Write-AppLog ('扩展随软件恢复: ' + $e.id)
         } else {
             $copy = Start-ExtensionCopy $e

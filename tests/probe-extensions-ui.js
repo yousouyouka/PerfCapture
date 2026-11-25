@@ -59,12 +59,16 @@ vm.runInContext(fs.readFileSync(path.join(root, 'ui/js/i18n.js'), 'utf8'), sandb
 const dataSrc = fs.readFileSync(path.join(root, 'ui/js/extensions-data.js'), 'utf8');
 vm.runInContext(dataSrc, sandbox, { filename: 'extensions-data.js' });
 const data = sandbox.window.PerfExtensions;
-assert(Array.isArray(data) && data.length >= 5, '扩展数据加载成功（' + (data ? data.length : 0) + ' 项）');
+assert(Array.isArray(data) && data.length >= 3, '扩展数据加载成功（' + (data ? data.length : 0) + ' 项）');
 const rtssMirror = data.find(x => x.id === 'rtss-shm');
 assert(rtssMirror && rtssMirror.available === true && rtssMirror.status === 'notInstalled',
   'RTSS 回退镜像已发布且初始 notInstalled（批次 D）');
-assert(data.filter(x => x.id !== 'rtss-shm').every(x => x.status === 'planned' && x.available !== true),
-  '其余扩展仍规划中（无假状态）');
+const tmMirror = data.find(x => x.id === 'traffic-monitor');
+assert(tmMirror && tmMirror.available === true && tmMirror.status === 'notInstalled' && tmMirror.category === 'display',
+  'TrafficMonitor 回退镜像已发布且为展示型（批次 E）');
+assert(data.filter(x => x.id !== 'rtss-shm' && x.id !== 'traffic-monitor')
+  .every(x => x.builtin === true || (x.status === 'planned' && x.available !== true)),
+  '其余扩展仍是内置能力或规划中（无假状态）');
 
 /* ── 加载扩展中心脚本（真实执行渲染） ── */
 vm.runInContext(fs.readFileSync(path.join(root, 'ui/js/extensions.js'), 'utf8'), sandbox, { filename: 'extensions.js' });
@@ -80,7 +84,7 @@ const list = ids.extensionsList;
 assert(list.children.length === data.length, '渲染出 ' + data.length + ' 张扩展卡片');
 const allText = flatten(list).join('|');
 assert(allText.includes('RTSS 共享内存桥接'), 'RTSS 候选卡片渲染');
-assert(allText.includes('规划中') || allText.includes('Planned'), '状态徽标渲染（规划中）');
+assert(allText.includes('未安装') || allText.includes('Not installed'), '状态徽标渲染（已发布但未安装）');
 assert(ids.extensionsCount.textContent.length > 0, '计数已填充：' + ids.extensionsCount.textContent);
 
 /* 已发布 RTSS 的主按钮是「一键启用」且可点；规划中扩展的按钮置灰（防假开关） */
@@ -99,9 +103,9 @@ let oneClickButtons = 0, disabledOthers = 0, plannedButtons = 0;
     walk(c);
   });
 })(list);
-assert(oneClickButtons === 1, '仅 RTSS 显示一键启用按钮（' + oneClickButtons + '）');
-assert(plannedButtons === data.length - 1, '其余 ' + (data.length - 1) + ' 项显示「后续版本开放」');
-assert(disabledOthers === 0, '规划中按钮全部禁用、RTSS 一键按钮可点（防假开关又不误锁）');
+assert(oneClickButtons === 2, 'RTSS 与 TrafficMonitor 显示一键启用按钮（' + oneClickButtons + '）');
+assert(plannedButtons === 0, '没有「后续版本开放」的假发布按钮（' + plannedButtons + '）');
+assert(disabledOthers === 0, '规划中按钮全部禁用、已发布一键按钮可点（防假开关又不误锁）');
 
 /* 类别筛选按钮已构建 */
 assert(ids.extAreas.children.length === 4, '类别筛选渲染 4 个 chip');

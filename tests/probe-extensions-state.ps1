@@ -43,6 +43,16 @@ Assert ($cpuCap.available -and $cpuCap.builtin) 'CPU 温度以内置能力发布
 Assert (-not $cpuCap.package) '内置能力没有 package（不捆绑组件）' '内置能力错误地声明了 package'
 Assert ($rtss.mode -eq 'external-shm' -and $rtss.shmName -eq 'RTSSSharedMemoryV2') 'RTSS 为外部共享内存模式' 'RTSS 模式/共享内存名错误'
 Assert ($null -ne $rtss.package -and $rtss.package.kind -eq 'nsis-zip') 'RTSS 为托管型：package 配置来自注册表（不探测本机预装实例）' 'RTSS 缺 package 配置'
+# 2.2.14 批次 E：TrafficMonitor 展示型扩展（无共享内存、无提权、固定版本 + 官方 SHA-256）
+$tm = $reg | Where-Object { $_.id -eq 'traffic-monitor' }
+Assert ($tm -and $tm.available -and $tm.category -eq 'display' -and $tm.mode -eq 'display-tool') `
+    'TrafficMonitor 以展示型扩展发布（display-tool，不是 FPS 数据源）' 'TrafficMonitor 注册项缺失或类别错误'
+Assert ($tm.package.installerKind -eq 'portable' -and $tm.package.verifyKind -eq 'process' -and -not $tm.shmName) `
+    'TrafficMonitor 用便携包 + 进程校验，不依赖共享内存' 'TrafficMonitor 供应/校验方式不对'
+Assert ($tm.package.sha256 -eq 'D9774A64268F952B5CB88A1EEAD399F863F7D4AB64E945F19C096FED89CC1145') `
+    'TrafficMonitor 固定官方 Lite 包 SHA-256' 'TrafficMonitor 哈希不是 V1.86 x64 Lite 官方值'
+Assert (-not $tm.package.elevateInstall -and -not $tm.package.requireSignature) `
+    'TrafficMonitor 免管理员、不依赖 Authenticode（以归档哈希为准）' 'TrafficMonitor 错误地要求提权/签名'
 
 # init JSON 契约：extensions 必须是对象数组，不能是 [[{...}]]。
 # 曾因 Get-ExtensionStates 的 return ,$array + 调用方 @() 二次包装，前端拿到 1 个数组元素而渲染空白。

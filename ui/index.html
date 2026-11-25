@@ -727,6 +727,36 @@
             </tbody>
           </table>
         </details>
+
+        <!-- 2.2.14 批次 A · L4 引导：pktmon 是 Windows 内置组件，只给命令，不抓包、不入库 -->
+        <details class="net-pktmon" id="netPktmon">
+          <summary>
+            <span data-i18n="net.pktmonTitle">pktmon 抓包引导（L4）</span>
+            <em class="nt-src">L4</em>
+          </summary>
+          <p class="nt-pktmon-lead" data-i18n="net.pktmonLead">以下命令在本机管理员 PowerShell 里按顺序执行；抓包文件与解析结果都留在外部工具，PerfCapture 不读取、不上传、不写入报告。结束后可用 pktmon filter remove 清除过滤条件。</p>
+          <div class="nt-pktmon-step">
+            <span data-i18n="net.pktmonStep1">1 · 按端口设置过滤（示例 443，可改成目标端口）</span>
+            <code id="netPktmonCmd1">pktmon filter add -p 443</code>
+            <button type="button" class="nt-export-btn nt-copy-btn" data-copy="netPktmonCmd1" data-i18n="net.pktmonCopy">复制</button>
+          </div>
+          <div class="nt-pktmon-step">
+            <span data-i18n="net.pktmonStep2">2 · 开始抓包（默认写 PktMon.etl）</span>
+            <code id="netPktmonCmd2">pktmon start -c --comp nics</code>
+            <button type="button" class="nt-export-btn nt-copy-btn" data-copy="netPktmonCmd2" data-i18n="net.pktmonCopy">复制</button>
+          </div>
+          <div class="nt-pktmon-step">
+            <span data-i18n="net.pktmonStep3">3 · 复现问题后停止抓包</span>
+            <code id="netPktmonCmd3">pktmon stop</code>
+            <button type="button" class="nt-export-btn nt-copy-btn" data-copy="netPktmonCmd3" data-i18n="net.pktmonCopy">复制</button>
+          </div>
+          <div class="nt-pktmon-step">
+            <span data-i18n="net.pktmonStep4">4 · 转换成 pcapng，交给 Wireshark 等外部工具分析</span>
+            <code id="netPktmonCmd4">pktmon etl2pcap PktMon.etl --out PktMon.pcapng</code>
+            <button type="button" class="nt-export-btn nt-copy-btn" data-copy="netPktmonCmd4" data-i18n="net.pktmonCopy">复制</button>
+          </div>
+          <div class="nt-export-note" id="netPktmonNote" role="status" aria-live="polite"></div>
+        </details>
       </div>
     </section>
 

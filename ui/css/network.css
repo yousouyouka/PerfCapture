@@ -305,6 +305,17 @@
 .nt-bars {
   display: flex; align-items: flex-end; gap: 2px;
   height: 72px;
+  position: relative;
+}
+/* 趋势线叠加层：不参与 flex 布局，不挡柱状图的 title 提示 */
+.nt-trend {
+  position: absolute; left: 0; right: 0; top: 0;
+  width: 100%; height: 57px;
+  pointer-events: none; overflow: visible;
+}
+.nt-trend-line {
+  fill: none; stroke: var(--accent); stroke-width: 1.5;
+  vector-effect: non-scaling-stroke; opacity: 0.85;
 }
 .nt-bar-col {
   flex: 1 1 0; min-width: 0;
@@ -327,3 +338,28 @@
   text-align: center;
   overflow: hidden; white-space: nowrap;
 }
+
+/* pktmon 引导（批次 A）：折叠区 + 可复制命令，长命令在窄窗口内横向滚动 */
+.net-pktmon {
+  border: 1px solid var(--line); border-radius: 10px;
+  background: var(--tile); padding: 0.45rem 0.7rem;
+}
+.net-pktmon summary {
+  cursor: pointer; font-size: 0.72rem; color: var(--text-strong);
+  display: flex; align-items: center; gap: 0.4rem;
+}
+.nt-pktmon-lead { font-size: 0.65rem; color: var(--muted); line-height: 1.55; margin: 0.5rem 0; }
+.nt-pktmon-step {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem;
+  font-size: 0.65rem; color: var(--muted); margin: 0.3rem 0;
+}
+.nt-pktmon-step > span { flex: 1 1 100%; }
+.nt-pktmon-step code {
+  flex: 1 1 18rem; min-width: 0;
+  font-family: ui-monospace, Consolas, monospace; font-size: 0.65rem;
+  color: var(--text-strong); background: transparent;
+  border: 1px solid var(--line); border-radius: 6px;
+  padding: 0.25rem 0.4rem;
+  overflow-x: auto; white-space: nowrap;
+}
+.nt-copy-btn { flex: none; }

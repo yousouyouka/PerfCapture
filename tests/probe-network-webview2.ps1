@@ -171,13 +171,38 @@ $r4 = Exec "(function(){ var el=document.querySelector('.nt-line-recv'); var car
 Assert ($r4.stroke -match '^\s*(rgb|rgba|hsl|#)') '暗色主题下曲线颜色仍可解析'
 
 # ---- 4. 持久化汇总渲染 ----
-$r5 = Exec "(function(){ return JSON.stringify({ today: document.getElementById('netToday').textContent, month: document.getElementById('netMonth').textContent, dayBars: document.getElementById('netBarsDays').children.length, monthBars: document.getElementById('netBarsMonths').children.length, histHidden: document.getElementById('netHistEmpty').hidden, barR: getComputedStyle(document.querySelector('.nt-bar-r')).backgroundColor }); })()"
+$r5 = Exec "(function(){ return JSON.stringify({ today: document.getElementById('netToday').textContent, month: document.getElementById('netMonth').textContent, dayBars: document.querySelectorAll('#netBarsDays .nt-bar-col').length, monthBars: document.querySelectorAll('#netBarsMonths .nt-bar-col').length, histHidden: document.getElementById('netHistEmpty').hidden, barR: getComputedStyle(document.querySelector('.nt-bar-r')).backgroundColor, trendDays: document.querySelectorAll('#netBarsDays .nt-trend .nt-trend-line').length, trendMonths: document.querySelectorAll('#netBarsMonths .nt-trend .nt-trend-line').length, trendStroke: (function(){ var e=document.querySelector('.nt-trend-line'); return e ? getComputedStyle(e).stroke : ''; })() }); })()"
 Assert ($r5.today -eq '110.0 KB') '今日合计 = 110.0 KB（实际 ' + $r5.today + '）'
 Assert ($r5.month -eq '3.5 MB') '本月合计 = 3.5 MB（实际 ' + $r5.month + '）'
 Assert ($r5.dayBars -eq 30) '近 30 天渲染 30 根柱（实际 ' + $r5.dayBars + '）'
 Assert ($r5.monthBars -eq 12) '近 12 个月渲染 12 根柱'
 Assert ($r5.histHidden -eq $true) '有数据时历史空状态隐藏'
 Assert ($r5.barR -match 'rgb') "柱状收段颜色来自 tokens（实际 $($r5.barR)）"
+Assert ($r5.trendDays -eq 1 -and $r5.trendMonths -eq 1) '日/月图各有一条趋势线'
+Assert ($r5.trendStroke -match '^\s*(rgb|rgba|hsl|#)') "趋势线颜色来自 tokens（实际 $($r5.trendStroke)）"
+
+# ---- 4b. 批次 A：pktmon 引导页 ----
+$rPkt = Exec @"
+(function(){
+  var d = document.getElementById('netPktmon');
+  var cmds = ['netPktmonCmd1','netPktmonCmd2','netPktmonCmd3','netPktmonCmd4'].map(function(id){ var e=document.getElementById(id); return e ? e.textContent.trim() : ''; });
+  var btn = d ? d.querySelector('[data-copy]') : null;
+  function rect(e){ if(!e) return null; var r=e.getBoundingClientRect(); return { w:r.width, h:r.height }; }
+  return JSON.stringify({
+    exists: !!d,
+    title: d ? (d.querySelector('[data-i18n="net.pktmonTitle"]')||{}).textContent : '',
+    cmd1: cmds[0], cmd4: cmds[3],
+    copyBtn: !!btn,
+    copyRect: rect(btn),
+    note: (document.getElementById('netPktmonNote')||{}).textContent || ''
+  });
+})()
+"@
+Assert ($rPkt.exists -eq $true) '网络页有 pktmon 引导折叠区'
+Assert ($rPkt.title -and $rPkt.title -notmatch '^net\.') 'pktmon 引导标题已本地化（非 key 原文）'
+Assert ($rPkt.cmd1 -eq 'pktmon filter add -p 443') '过滤命令与官方文档一致'
+Assert ($rPkt.cmd4 -eq 'pktmon etl2pcap PktMon.etl --out PktMon.pcapng') '转换命令是官方 etl2pcap'
+Assert ($rPkt.copyBtn -eq $true -and $rPkt.copyRect.w -gt 0) '复制按钮真实可见'
 
 # ---- 5. 第二轮验收三条：热键搬家 / 告警卡位置与排版（2.2.1） ----
 $r6 = Exec @"

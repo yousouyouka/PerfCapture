@@ -51,6 +51,7 @@ class FakeEl {
 const ids = {};
 ['netState', 'netStateText', 'netTotalRecv', 'netTotalSent', 'netTotalAcc', 'netTotalScope', 'netIfs', 'netEmpty',
  'netToday', 'netMonth', 'netBarsDays', 'netBarsMonths', 'netHistEmpty',
+ 'netPktmon', 'netPktmonCmd1', 'netPktmonCmd2', 'netPktmonCmd3', 'netPktmonCmd4', 'netPktmonNote',
  'netExportCsv', 'netExportJson', 'netExportNote',
  'netAlertIfRows', 'netAlertReset', 'netAlertResetNote',
  'netConnBody', 'netConnEmpty', 'netConnHint', 'netConnSearch', 'netConnProto', 'netConnSvc', 'netConnNoMatch'].forEach((id) => { ids[id] = new FakeEl('div'); });
@@ -173,13 +174,35 @@ const totals1 = {
 P.handle({ type: 'netTotals', totals: totals1 });
 ok(ids.netToday.textContent === '110.0 KB', '今日 = 收+发合计（100K+10K → 110.0 KB）', '实际 ' + ids.netToday.textContent);
 ok(ids.netMonth.textContent === '3.5 MB', '本月 = 3.0M + 0.5M → 3.5 MB', '实际 ' + ids.netMonth.textContent);
-ok(ids.netBarsDays.children.length === 30, '近 30 天 30 根柱（实际 ' + ids.netBarsDays.children.length + '）');
-ok(ids.netBarsMonths.children.length === 12, '近 12 个月 12 根柱');
+ok(ids.netBarsDays.children.filter((c) => c.className === 'nt-bar-col').length === 30,
+  '近 30 天 30 根柱（实际 ' + ids.netBarsDays.children.filter((c) => c.className === 'nt-bar-col').length + '）');
+ok(ids.netBarsMonths.children.filter((c) => c.className === 'nt-bar-col').length === 12, '近 12 个月 12 根柱');
 const firstCol = ids.netBarsDays.children[0];
 const firstBar = firstCol.children[0];
 ok(!!firstBar.querySelector('.nt-bar-r') && !!firstBar.querySelector('.nt-bar-s'), '柱内含收（accent）与发（good）两段');
 ok(firstCol.querySelector('.nt-bar-label').textContent.length === 5, '日柱标签为 MM-dd');
 ok(ids.netHistEmpty.hidden === true, '有数据时历史空状态隐藏');
+
+/* ---- 2.2.14 批次 A：历史趋势线 + pktmon 引导 ---- */
+const trendDay = ids.netBarsDays.children.filter((c) => c.attrs.class === 'nt-trend');
+const trendMonth = ids.netBarsMonths.children.filter((c) => c.attrs.class === 'nt-trend');
+ok(trendDay.length === 1 && trendMonth.length === 1, '日/月图各叠加一条趋势线');
+const trendPath = trendDay.length ? trendDay[0].children[0].attrs.d : '';
+ok(!!trendPath && trendPath.startsWith('M0.00,') && trendPath.split('L').length === 30,
+  '趋势线点数与日柱数一致（30）', trendPath.slice(0, 60));
+ok(trendDay[0].attrs.viewBox === '0 0 100 100' && trendDay[0].attrs.preserveAspectRatio === 'none',
+  '趋势线 viewBox 固定，窄窗口不溢出');
+ids.netPktmonCmd1._text = 'pktmon filter add -p 443';
+ids.netPktmonCmd4._text = 'pktmon etl2pcap PktMon.etl --out PktMon.pcapng';
+let copied = '';
+ok(P.copyPktmonCommand('netPktmonCmd1', (v) => { copied = v; }) === true && copied === 'pktmon filter add -p 443',
+  'pktmon 命令可复制（不依赖剪贴板 API）');
+ok(P.copyPktmonCommand('netPktmonCmd4', (v) => { copied = v; }) === true && copied.indexOf('etl2pcap') >= 0,
+  '转换命令是官方 etl2pcap（不是 etl2pcapng）');
+ids.netPktmonNote._text = '';
+ok(P.copyPktmonCommand('netPktmonCmd1') === false &&
+  ids.netPktmonNote.textContent.indexOf('复制失败') >= 0,
+  '无剪贴板与 sink 时如实提示失败，不静默');
 
 /* ---- 2.2.8 批次 B：历史导出（CSV / JSON） ---- */
 const rows1 = P.exportRows();

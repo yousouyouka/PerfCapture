@@ -251,7 +251,54 @@
       wrap.appendChild(el('span', 'nt-bar-label', label));
       box.appendChild(wrap);
     }
+    /* 2.2.14 批次 A：趋势线叠在柱状图上（收发合计）。沿用 L1 数据，不新增请求/协议。
+       viewBox 0 0 100 100 + preserveAspectRatio=none：与柱数无关，窄窗口也不溢出。 */
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'nt-trend');
+    svg.setAttribute('viewBox', '0 0 100 100');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('class', 'nt-trend-line');
+    const pts = arr.map((x, i) => {
+      const total = (x.recv || 0) + (x.sent || 0);
+      const px = arr.length === 1 ? 50 : (100 * i / (arr.length - 1));
+      const py = 96 - (total / max) * 90;
+      return px.toFixed(2) + ',' + py.toFixed(2);
+    });
+    path.setAttribute('d', 'M' + pts.join('L'));
+    svg.appendChild(path);
+    box.appendChild(svg);
   }
+
+  /* ---- pktmon 引导（批次 A）：只给命令，不采集、不解析其产物 ---- */
+  function copyPktmonCommand(id, sink) {
+    const node = id ? $(id) : null;
+    if (!node) return false;
+    const text = String(node.textContent || '').trim();
+    if (!text) return false;
+    try {
+      if (typeof sink === 'function') { sink(text); return true; }
+      if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text);
+        const n = $('netPktmonNote');
+        if (n) n.textContent = t('net.pktmonCopied', '命令已复制');
+        return true;
+      }
+    } catch (e) { }
+    const n = $('netPktmonNote');
+    if (n) n.textContent = t('net.pktmonCopyFail', '复制失败，请手动选择命令文本');
+    return false;
+  }
+  function initPktmonTools() {
+    const box = $('netPktmon');
+    if (!box || !box.querySelectorAll) return;
+    const btns = box.querySelectorAll('[data-copy]');
+    for (const b of Array.prototype.slice.call(btns)) {
+      if (!b.addEventListener) continue;
+      b.addEventListener('click', () => copyPktmonCommand(b.getAttribute('data-copy')));
+    }
+  }
+  initPktmonTools();
 
   /* ---- 历史导出（2.2.8 · 批次 B）：近 30 天按日 × 接口明细 ----
      数据来自宿主 netTotals.ifDays（date → ifIndex → {r,s}，与 days.json 日节点同构）+ meta（接口名/种类）。
@@ -612,6 +659,6 @@
   window.PerfNetwork = {
     handle: handle, refresh: refresh, state: state, applyConnFilters: applyConnFilters,
     exportRows: exportRows, buildCsv: buildCsv, buildJson: buildJson, doExport: doExport,
-    setAlertIf: setAlertIf, alertIfValue: alertIfValue
+    setAlertIf: setAlertIf, alertIfValue: alertIfValue, copyPktmonCommand: copyPktmonCommand
   };
 })();

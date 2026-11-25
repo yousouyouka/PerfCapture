@@ -14,7 +14,7 @@
 #     不落盘——日/月报表与今日/本月累计只需要按日聚合，逐秒 JSONL 每月数十 MB 且解析昂贵，
 #     纯属浪费（对规划 v2 §1.4 的调整，理由见 CHANGELOG）。
 #   - 内存累加，每 60 秒原子落盘（临时文件 + 替换）；退出时强制落盘；跨日自动翻转。
-#   - 保留 400 天，更早的日期行在落盘时清除。
+#   - 日明细保留 400 天；更早的日子先折进 __months 月汇总再清除，近 12 月图表不丢历史。
 #   - 适配器种类（物理/虚拟）随样本更新进 meta，历史聚合据此只算物理接口。
 
 $script:NetIntervalMs = 1000
@@ -246,6 +246,7 @@ while ($true) {
 $script:NetTrafficDir = $null
 $script:NetDaysPath = $null
 $script:NetDays = @{}            # 'yyyy-MM-dd' -> ifIndex -> @{ r; s }（已落盘部分）
+$script:NetMonths = @{}          # 'yyyy-MM' -> ifIndex -> @{ r; s }（2.2.14 批次 D：过期日明细折成的月汇总）
 $script:NetDayAcc = @{}          # 今天未落盘的增量：ifIndex -> @{ r; s }
 $script:NetDayKey = ''           # 正在累加的日期
 $script:NetLastTotals = @{}      # ifIndex -> @{ r; s } 上一次计数器快照（求增量用）
@@ -299,17 +300,37 @@ function Set-NetTotalScope([string]$Scope) {
 }
 
 # 改小保留天数时立即裁剪并回写，不等下次启动（否则旧数据会继续留在盘上）。
+# 过期日明细先折进月汇总再删除（2.2.14 · 批次 D）：
+# 保留期只约束「日明细」粒度；月汇总体量恒定（每月每接口一行），一直留着供近 12 月图表用。
+# 折叠是纯加法，重试安全：同一天不会被折两次（折完即从 NetDays 移除）。
+function Compress-NetExpiredDays {
+    param([int]$Days = 0)
+    $keep = if ($Days -ge 30 -and $Days -le 3650) { $Days } else { Get-NetKeepDays }
+    $cutoff = (Get-Date).AddDays(-$keep).ToString('yyyy-MM-dd')
+    $folded = 0
+    foreach ($k in @($script:NetDays.Keys)) {
+        if ($k -ge $cutoff -or $k.Length -lt 7) { continue }
+        $monthKey = $k.Substring(0, 7)
+        if (-not $script:NetMonths.ContainsKey($monthKey)) { $script:NetMonths[$monthKey] = @{} }
+        $mNode = $script:NetMonths[$monthKey]
+        foreach ($idx in $script:NetDays[$k].Keys) {
+            if (-not $mNode.ContainsKey($idx)) { $mNode[$idx] = @{ r = 0.0; s = 0.0 } }
+            $mNode[$idx].r += [double]$script:NetDays[$k][$idx].r
+            $mNode[$idx].s += [double]$script:NetDays[$k][$idx].s
+        }
+        [void]$script:NetDays.Remove($k)
+        $folded++
+    }
+    return $folded
+}
+
 function Set-NetRetention([int]$Days) {
     if ($Days -lt 30 -or $Days -gt 3650) { return }
     $script:NetKeepDays = $Days
     if (-not $script:NetLoaded -or -not $script:NetDaysPath) { return }
     try {
-        $cutoff = (Get-Date).AddDays(-$Days).ToString('yyyy-MM-dd')
-        $removed = 0
-        foreach ($k in @($script:NetDays.Keys)) {
-            if ($k -lt $cutoff) { [void]$script:NetDays.Remove($k); $removed++ }
-        }
-        if ($removed -gt 0) { Save-NetDays }
+        $folded = Compress-NetExpiredDays -Days $Days
+        if ($folded -gt 0) { Save-NetDays }
     } catch {
         Write-AppLog ('网络历史裁剪失败: ' + $_.Exception.Message) 'WARN'
     }
@@ -427,6 +448,13 @@ function Initialize-NetPersistence {
         if (Test-Path -LiteralPath $script:NetDaysPath) {
             $doc = Get-Content -LiteralPath $script:NetDaysPath -Raw -Encoding UTF8 | ConvertFrom-Json
             foreach ($p in $doc.PSObject.Properties) {
+                if ($p.Name -eq '__months') {
+                    # 2.2.14 批次 D：月汇总与日节点同构，坏项由 Convert-NetDayNode 跳过
+                    foreach ($mp in $p.Value.PSObject.Properties) {
+                        $script:NetMonths[$mp.Name] = Convert-NetDayNode $mp.Value
+                    }
+                    continue
+                }
                 if ($p.Name -eq '__meta') {
                     foreach ($mp in $p.Value.PSObject.Properties) {
                         try {
@@ -462,14 +490,11 @@ function Initialize-NetPersistence {
     } catch {
         Write-AppLog ('告警状态读取失败，按未提醒处理: ' + $_.Exception.Message) 'WARN'
     }
-    # 过期清理：只保留配置的保留天数（默认 400）
+    # 过期清理：日明细按保留期裁剪，但先折成月汇总再删（2.2.14 批次 D）
     try {
-        $keep = Get-NetKeepDays
-        $script:NetKeepDays = $keep
-        $cutoff = (Get-Date).AddDays(-$keep).ToString('yyyy-MM-dd')
-        foreach ($k in @($script:NetDays.Keys)) {
-            if ($k -lt $cutoff) { [void]$script:NetDays.Remove($k) }
-        }
+        $script:NetKeepDays = Get-NetKeepDays
+        $folded = Compress-NetExpiredDays
+        if ($folded -gt 0) { Save-NetDays }
     } catch { }
 }
 
@@ -531,6 +556,18 @@ function Save-NetDays {
             $metaOut[[string]$idx] = @{ name = $script:NetMeta[$idx].name; kind = $script:NetMeta[$idx].kind }
         }
         $doc['__meta'] = $metaOut
+        $monthsOut = [ordered]@{}
+        foreach ($mk in ($script:NetMonths.Keys | Sort-Object)) {
+            $mNode = [ordered]@{}
+            foreach ($idx in $script:NetMonths[$mk].Keys) {
+                $mNode[[string]$idx] = @{
+                    r = [math]::Round([double]$script:NetMonths[$mk][$idx].r, 0)
+                    s = [math]::Round([double]$script:NetMonths[$mk][$idx].s, 0)
+                }
+            }
+            $monthsOut[$mk] = $mNode
+        }
+        $doc['__months'] = $monthsOut
         foreach ($k in ($script:NetDays.Keys | Sort-Object)) {
             $node = [ordered]@{}
             foreach ($idx in $script:NetDays[$k].Keys) {
@@ -578,17 +615,30 @@ function Get-NetDaySum([string]$DayKey) {
     return @{ recv = [math]::Round($r, 0); sent = [math]::Round($s, 0) }
 }
 
+# 某月合计 = 仍在日明细里的天 + 过期折进来的月汇总（2.2.14 批次 D）
+function Get-NetMonthSum([string]$MonthKey) {
+    $r = 0.0; $s = 0.0
+    foreach ($k in $script:NetDays.Keys) {
+        if (-not $k.StartsWith($MonthKey)) { continue }
+        $d = Get-NetDaySum $k
+        $r += [double]$d.recv
+        $s += [double]$d.sent
+    }
+    if ($script:NetMonths.ContainsKey($MonthKey)) {
+        foreach ($idx in $script:NetMonths[$MonthKey].Keys) {
+            $kind = if ($script:NetMeta.ContainsKey($idx)) { $script:NetMeta[$idx].kind } else { 'other' }
+            if (-not (Test-NetScopeInterface $kind)) { continue }
+            $r += [double]$script:NetMonths[$MonthKey][$idx].r
+            $s += [double]$script:NetMonths[$MonthKey][$idx].s
+        }
+    }
+    return @{ recv = [math]::Round($r, 0); sent = [math]::Round($s, 0) }
+}
+
 function Get-NetTotalsSnapshot {
     $today = Get-NetDaySum $script:NetDayKey
     $monthKey = (Get-Date).ToString('yyyy-MM')
-    $mr = 0.0; $ms = 0.0
-    foreach ($k in $script:NetDays.Keys) {
-        if (-not $k.StartsWith($monthKey)) { continue }
-        $d = Get-NetDaySum $k
-        $mr += [double]$d.recv
-        $ms += [double]$d.sent
-    }
-    $month = @{ recv = [math]::Round($mr, 0); sent = [math]::Round($ms, 0) }
+    $month = Get-NetMonthSum $monthKey
     # 近 30 天（含今天未完的这一天）与近 12 个月；今天/本月已含未落盘增量
     $daysArr = New-Object System.Collections.Generic.List[object]
     for ($i = 29; $i -ge 0; $i--) {
@@ -600,14 +650,8 @@ function Get-NetTotalsSnapshot {
     $base = Get-Date -Day 1
     for ($i = 11; $i -ge 0; $i--) {
         $m = $base.AddMonths(-$i).ToString('yyyy-MM')
-        $mr2 = 0.0; $ms2 = 0.0
-        foreach ($k in $script:NetDays.Keys) {
-            if (-not $k.StartsWith($m)) { continue }
-            $d2 = Get-NetDaySum $k
-            $mr2 += [double]$d2.recv
-            $ms2 += [double]$d2.sent
-        }
-        [void]$monthsArr.Add(@{ m = $m; recv = [math]::Round($mr2, 0); sent = [math]::Round($ms2, 0) })
+        $msum = Get-NetMonthSum $m
+        [void]$monthsArr.Add(@{ m = $m; recv = $msum.recv; sent = $msum.sent })
     }
     # 按接口日明细（近 30 天，含今天未落盘增量）：历史导出用（2.2.8 批次 B）。
     # 结构 date -> ifIndex -> {r,s}，与 days.json 的日节点同构；只输出有数据的日期，体积恒小。
@@ -818,13 +862,8 @@ function Invoke-NetAlertCheck {
         }
     }
     if ($monMB -gt 0 -and $script:NetAlertedMonth -ne $monKey) {
-        $mr = 0.0; $ms = 0.0
-        foreach ($k in $script:NetDays.Keys) {
-            if (-not $k.StartsWith($monKey)) { continue }
-            $d = Get-NetDaySum $k
-            $mr += [double]$d.recv; $ms += [double]$d.sent
-        }
-        if ([math]::Round($mr + $ms, 0) -ge ($monMB * 1MB)) {
+        $msum = Get-NetMonthSum $monKey
+        if ([math]::Round([double]$msum.recv + [double]$msum.sent, 0) -ge ($monMB * 1MB)) {
             $script:NetAlertedMonth = $monKey
             $dirty = $true
             Show-NetAlert ('本月流量已达 ' + $monMB + ' MB，注意用量')

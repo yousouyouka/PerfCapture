@@ -153,6 +153,11 @@ Save-NetDays
 Set-NetRetention 90
 $doc2 = Get-Content -LiteralPath $script:NetDaysPath -Raw -Encoding UTF8 | ConvertFrom-Json
 if (-not $script:NetDays.ContainsKey($oldKey) -and -not $doc2.PSObject.Properties[$oldKey]) { Ok '改小保留天数立即裁剪并回写 days.json' } else { Bad '旧数据没有被裁剪 / 回写' }
+$oldMonth = $oldKey.Substring(0, 7)
+$monthNode = if ($doc2.PSObject.Properties['__months']) { $doc2.__months.PSObject.Properties[$oldMonth] } else { $null }
+if ($monthNode -and [double]$monthNode.Value.'5'.r -eq 123 -and [double]$monthNode.Value.'5'.s -eq 45) {
+    Ok '过期日明细折入 __months 月汇总（123/45）而不是直接丢弃'
+} else { Bad '过期日明细没有被折成月汇总' }
 if ($script:NetDays.ContainsKey($dayKey)) { Ok '保留期内的今天数据不受裁剪影响' } else { Bad '裁剪误删了今天的数据' }
 
 # 按接口阈值：WLAN 今日已 ≥ 1 MB → 应提醒一次并写入状态文件
@@ -238,6 +243,29 @@ $allSum = Get-NetDaySum $scopeDay
 if ([double]$allSum.recv -eq 150 -and [double]$allSum.sent -eq 15) { Ok 'all 口径日汇总含 VPN（150/15）' } else { Bad ('all 日汇总错误: ' + ($allSum | ConvertTo-Json -Compress)) }
 $snapshotScope = Get-NetTotalsSnapshot
 if ($snapshotScope.scope -eq 'all') { Ok 'netTotals.scope 下发当前口径（前端可自证）' } else { Bad 'netTotals 缺 scope 字段' }
+$script:Cfg.netTotalScope = 'physical'
+
+# ---- 13. 2.2.14 批次 D：月汇总保留历史 + 重启读回 ----
+$script:Cfg.netKeepDays = 30
+$script:Cfg.netTotalScope = 'all'
+$folded = Compress-NetExpiredDays
+Save-NetDays
+if ($folded -gt 0 -and -not $script:NetDays.ContainsKey('2020-01-02')) { Ok "过期日明细折叠并移除（$folded 天）" } else { Bad '月汇总折叠没有移除过期日行' }
+$rollupMonth = Get-NetMonthSum '2020-01'
+if ([double]$rollupMonth.recv -eq 150 -and [double]$rollupMonth.sent -eq 15) {
+    Ok '月汇总读回数值正确（WLAN 100+10 + VPN 50+5）'
+} else { Bad ('月汇总数值不对: ' + ($rollupMonth | ConvertTo-Json -Compress)) }
+$script:NetLoaded = $false
+$script:NetMonths = @{}
+$script:NetDays = @{}
+Initialize-NetPersistence
+$afterRestart = Get-NetMonthSum '2020-01'
+if ([double]$afterRestart.recv -eq 150 -and [double]$afterRestart.sent -eq 15) {
+    Ok '重启后 __months 读回，近 12 月图表不丢历史'
+} else { Bad ('重启后月汇总丢失: ' + ($afterRestart | ConvertTo-Json -Compress)) }
+$doc3 = Get-Content -LiteralPath $script:NetDaysPath -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($doc3.PSObject.Properties['__months'] -and $doc3.__months.PSObject.Properties['2020-01']) { Ok 'days.json 持久保存 __months 节点' } else { Bad 'days.json 未保存月汇总节点' }
+$script:Cfg.netKeepDays = 400
 $script:Cfg.netTotalScope = 'physical'
 
 # ---- 清理 ----

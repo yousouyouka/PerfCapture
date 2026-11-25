@@ -19,6 +19,17 @@ window.PerfUpdateAreas = ['capture', 'realtime', 'network', 'other'];
 
 window.PerfUpdates = [
   {
+    date: '2026-11-25', version: '2.2.14',
+    title: '网络板块六项补齐',
+    items: [
+      ['chart', '历史日 / 月图叠加趋势线；网络页新增 pktmon 命令引导（可复制，数据不入库）。', 'network'],
+      ['feature', '合计口径可切换：默认只算物理网卡，也可选「含虚拟接口」；今日 / 本月 / 历史 / 托盘同步。', 'network'],
+      ['feature', '报告新增 L2 对 L1 覆盖率校验：覆盖不足时给出 quality 提示，不误判整份数据无效。', 'capture'],
+      ['feature', '过期日明细折为月汇总后再裁剪，近 12 个月趋势不丢历史。', 'network'],
+      ['feature', '扩展中心新增 TrafficMonitor 任务栏网速：官方固定版本 + SHA-256，opt-in、免管理员，关闭即结束进程。', 'network']
+    ]
+  },
+  {
     date: '2026-11-25', version: '2.2.13',
     title: '性能采集结果文件兜底',
     items: [

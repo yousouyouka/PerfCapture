@@ -687,11 +687,12 @@ $reg       = $regJson | ConvertFrom-Json
 # 注册表：结构与「如实发布」（批次 D 起 RTSS 为首个 available=true 的真实扩展）
 if (@($reg.extensions).Count -lt 1) { Bad 'extensions.json 没有任何扩展条目' }
 $published = @($reg.extensions | Where-Object { $_.available -eq $true })
-# v2.1.10：可发布的条目 = 1 个可安装扩展（rtss-shm）+ 1 个内置能力（cpu-sensor）。
-# 内置能力没有 package、不参与供应层/看护；可安装扩展仍然只能有 rtss-shm 一个。
+# 2.2.14 批次 E：可安装扩展 = RTSS（external-shm）+ TrafficMonitor（display-tool / portable）。
+# 内置能力没有 package、不参与供应层/看护；不得出现第三个可安装扩展。
 $pubReal = @($published | Where-Object { -not $_.builtin })
-if ($pubReal.Count -ne 1 -or $pubReal[0].id -ne 'rtss-shm') {
-    Bad "available=true 的可安装扩展应恰为 rtss-shm（批次 D），实际：$($pubReal.id -join ',')"
+$realIds = @($pubReal | ForEach-Object { [string]$_.id } | Sort-Object)
+if ($realIds.Count -ne 2 -or ($realIds -join ',') -ne 'rtss-shm,traffic-monitor') {
+    Bad "available=true 的可安装扩展应为 rtss-shm + traffic-monitor，实际：$($realIds -join ',')"
 }
 if ($pubReal.Count -eq 1 -and ($pubReal[0].mode -ne 'external-shm' -or -not $pubReal[0].shmName)) {
     Bad 'RTSS 应为 external-shm 模式且声明 shmName（不捆绑 payload）'
@@ -763,15 +764,22 @@ foreach ($key in 'watchdogRestartFailed', 'watchdogFailed') {
     if ($n -ne 3) { Bad "i18n 缺 extensions.reason.$key（需 3 语，实际 $n）" }
 }
 $pubPkg = @($published | Where-Object { $_.package -and $_.package.kind -eq 'nsis-zip' })
-if ($pubPkg.Count -ne 1) { Bad '已发布扩展只有一个，且必须声明 package（nsis-zip）' }
-else {
-    $pkg = $pubPkg[0].package
-    foreach ($fk in 'version', 'url', 'sha256', 'installerRelative', 'installArgs', 'processCommand', 'verifyTimeoutMs') {
-        if (-not $pkg.$fk) { Bad "RTSS package 缺字段：$fk" }
+if ($pubPkg.Count -ne 2) { Bad "已发布的两个可安装扩展都必须声明 package（实际 $($pubPkg.Count)）" }
+foreach ($entry in $pubPkg) {
+    $pkg = $entry.package
+    $label = [string]$entry.id
+    foreach ($fk in 'version', 'url', 'sha256', 'installerRelative', 'processCommand', 'verifyTimeoutMs') {
+        if (-not $pkg.$fk) { Bad "$label package 缺字段：$fk" }
     }
-    if ($pkg.sha256 -notmatch '^[0-9A-Fa-f]{64}$') { Bad 'RTSS package.sha256 不是 64 位十六进制' }
-    if (-not [bool]$pkg.elevateInstall) { Bad 'RTSS package.elevateInstall 应为 true（用户已接受一次 UAC）' }
-    if ([bool]$pkg.allowLocalSource) { Bad '生产 package.allowLocalSource 必须为 false（本地源仅供探针）' }
+    if ($pkg.sha256 -notmatch '^[0-9A-Fa-f]{64}$') { Bad "$label package.sha256 不是 64 位十六进制" }
+    if ([bool]$pkg.allowLocalSource) { Bad "$label 生产 package.allowLocalSource 必须为 false（本地源仅供探针）" }
+    if ($label -eq 'rtss-shm') {
+        if (-not $pkg.installArgs -or -not [bool]$pkg.elevateInstall) { Bad 'RTSS 需 installArgs 且 elevateInstall=true（用户已接受一次 UAC）' }
+    } else {
+        # 2.2.14 展示型便携包：不跑安装器、不提权、不依赖 Authenticode，以归档哈希为准
+        if ($pkg.installerKind -ne 'portable' -or $pkg.verifyKind -ne 'process') { Bad 'TrafficMonitor 需 portable + process 校验' }
+        if ([bool]$pkg.elevateInstall -or [bool]$pkg.requireSignature) { Bad 'TrafficMonitor 不得提权或依赖签名校验' }
+    }
 }
 if ($regJson -notmatch '"lifecycle"') { Bad 'extensions.json 缺 lifecycle（自启/自有进程边界）' }
 # 读取器：纯 .NET，不硬编码 app 数组位置，口径从帧时间缓冲自算，失败细分

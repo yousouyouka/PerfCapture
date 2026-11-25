@@ -21,6 +21,17 @@
 > 从 2.1.12 起（重编号后新构建）不再有此问题。git 历史本身未改写：tag 只是移动到同一提交，
 > 提交内容里的 `VERSION` 仍是当时的数字，读历史时以本表为准。
 
+## 2.2.14 — 2026-11-25
+
+> 网络规划书六项剩余缺口补齐（五批 A–E），不发布、不打包、不打 tag。
+
+- **批次 A · 历史趋势线与 pktmon 引导**：日 / 月柱状图叠加收发合计趋势线（纯 SVG，无新请求）；网络页新增可折叠 pktmon 命令引导，命令来自微软官方文档（`filter add` → `start -c --comp nics` → `stop` → `etl2pcap`），支持一键复制，数据不入库。三语齐全。
+- **批次 B · 总量口径切换**：新增配置 `netTotalScope`（默认 `physical`，可选 `all`），完整走默认值 → `Set-ConfigValue` 校验 → `saveSettings` 白名单 → 老配置迁移 → 网络设置选择框 → 宿主汇总链。合计 / 今日 / 本月 / 历史 / 托盘同步切换；VPN 双计如实保留，不做自动去重。
+- **批次 C · L2 对 L1 覆盖率**：`net-rules.ps1` 新增纯函数 `Get-NetL2Coverage`（L1 为 0 / 缺失时不下判断，超过 100% 截顶）；引擎在采集起止读物理网卡计数器差分，`quality-rules.ps1` 新增 `netCoverage` 检查（低于 60% 降为 caution，不阻断整份报告）；报告渲染与三语文案同步。
+- **批次 D · 过期数据月汇总**：`days.json` 新增 `__months` 节点；超过保留期的日明细先折成按月 × 接口的汇总再删除，近 12 月图表与本月告警读「日明细 + 月汇总」，重启读回不丢历史。
+- **批次 E · TrafficMonitor 扩展注册**：以 GPL-3.0 官方 V1.86 x64 Lite 便携包固定版本 + SHA-256 注册为 `display-tool`；供应层新增 `portable` 安装（整目录复制、免 UAC）与 `process` 运行校验；不再把展示型工具误切成 FPS 数据源；扩展卡提供官方页与手动导入兜底。
+- **验证**：`probe-network-ui.js` 90 项、真 WebView2 全通过、`probe-net-host.ps1`（含口径/月汇总）、`probe-net-rules.ps1` 26 项、`probe-quality-rules.ps1`、`probe-report-verdicts.js`、`probe-extensions-state.ps1`、`probe-b124-provision.ps1` 全绿；版本四处同步为 2.2.14。
+
 ## 2.2.13 — 2026-11-25
 
 > 性能采集「没有生成结果文件」修复（无新功能）。

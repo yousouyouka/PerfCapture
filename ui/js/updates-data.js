@@ -19,6 +19,14 @@ window.PerfUpdateAreas = ['capture', 'realtime', 'network', 'other'];
 
 window.PerfUpdates = [
   {
+    date: '2026-11-25', version: '2.2.13',
+    title: '性能采集结果文件兜底',
+    items: [
+      ['fix', '性能采集分析阶段遇到偶发异常时，不再直接丢失报告：改为生成一份标注原因的降级报告，帧率等已采集数据仍可查看。', 'capture'],
+      ['fix', '修复采集日志重复打印两遍的问题；引擎出错时会在日志里显示原因，不再静默失败。', 'capture']
+    ]
+  },
+  {
     date: '2026-11-25', version: '2.2.12',
     title: '批次 B–E 自检加固',
     items: [

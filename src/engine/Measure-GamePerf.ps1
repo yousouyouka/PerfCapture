@@ -768,6 +768,95 @@ if (-not (Test-Path $pmCsv)) {
     Pause-End 'Press Enter to exit'; exit 2
 }
 
+# ---------------------------------------------------------------- 分析阶段兜底（2.2.13）
+# 采集数据已经完整落盘，但下面的可选分析里任何一步（WMI / CIM / 事件日志 / 注册表 /
+# 规则函数）在 $ErrorActionPreference='Stop' 下抛 terminating error 都会让整个脚本静默退出，
+# 结果文件写不出来 -> UI 误报「采集没有生成结果文件」。这里用 trap 兜底：
+#   1) 先把已经算好的核心帧率数据写成一个「降级 JSON」，保证结果文件一定存在；
+#   2) 把异常写进 stderr 与降级 JSON 的 analysis_error 字段，用户能看到真实原因；
+#   3) 不再重复触发（trap 内不 throw）。
+# 降级 JSON 沿用 summary 的字段形状，UI 读得到的就照常显示，读不到的显示 —。
+$script:AnalysisFailed = $false
+trap {
+    if ($script:AnalysisFailed) { break }
+    $script:AnalysisFailed = $true
+    $emsg = $_.Exception.Message
+    $eline = $_.InvocationInfo.ScriptLineNumber
+    Write-Host ('  [!] 分析阶段出错（第 ' + $eline + ' 行）: ' + $emsg) -ForegroundColor Red
+    # 注意：这里不能用 Write-Error —— 在 $ErrorActionPreference='Stop' 下会再次触发本 trap，
+    # 导致 $AnalysisFailed 提前 break，降级 JSON 写不出来。用 Write-Host 把错误留在输出流即可，
+    # 宿主侧的日志转发会把这行显示给用户。
+    try {
+        # 防御性取值：异常可能发生在分析中段，此时下面的变量可能还没定义。
+        # 用 Get-Variable 逐个探测，绝不因为某个变量不存在而让兜底本身再崩。
+        function SafeVal([string]$n, $default) {
+            $v = Get-Variable -Name $n -Scope Script -ErrorAction SilentlyContinue
+            if ($null -eq $v -or $null -eq $v.Value) { return $default }
+            return $v.Value
+        }
+        $dRun      = [string](SafeVal 'runName' ('perf_' + (Get-Date -Format 'yyyyMMdd_HHmmss')))
+        $dProc     = [string](SafeVal 'exeBase' 'game')
+        $dFramesL  = SafeVal 'frameTimes' $null
+        $dFrames   = if ($dFramesL) { $dFramesL.Count } else { 0 }
+        $dAvgFt    = SafeVal 'avgFT' $null
+        $dAvgFps   = SafeVal 'avgFPS' $null
+        $dFps1     = SafeVal 'fps1Low' $null
+        $dP95      = SafeVal 'ftP95' $null
+        $dDur      = SafeVal 'durSec' 0
+        $rnum = 0.0
+        $degraded = [ordered]@{
+            schema_version   = 5
+            run              = $dRun
+            process          = $dProc
+            api              = [string](SafeVal 'apiName' 'Unknown')
+            present_mode     = [string](SafeVal 'presentMode' '')
+            captured_seconds = if ([double]::TryParse([string]$dDur, [ref]$rnum)) { [math]::Round($rnum, 1) } else { 0 }
+            frames           = $dFrames
+            avg_fps          = if ($dAvgFps) { [math]::Round([double]$dAvgFps, 1) } else { 0 }
+            fps_1pct_low     = if ($dFps1) { [math]::Round([double]$dFps1, 1) } else { 0 }
+            avg_frametime_ms = if ($dAvgFt) { [math]::Round([double]$dAvgFt, 2) } else { 0 }
+            frametime_p95_ms = if ($dP95) { [math]::Round([double]$dP95, 2) } else { 0 }
+            resolution       = $null
+            window_mode      = $null
+            monitor          = $null
+            foreground_pct   = SafeVal 'fgPct' $null
+            wall_seconds     = SafeVal 'wallSec' 0
+            stalled          = SafeVal 'stalled' $false
+            analysis_error   = ('分析阶段第 ' + $eline + ' 行出错: ' + $emsg + '。原始采集数据已保留，帧率数据来自 PresentMon CSV，其余指标本次不可用。')
+            quality          = [ordered]@{ level = 'caution'; checks = @() }
+            chart            = $null
+            trend            = $null
+            diagnosis        = $null
+            verdicts         = @()
+            features         = @()
+            na_metrics       = @()
+            collected        = [ordered]@{ chart = $false; diagnosis = $false }
+            stutter          = $null
+            network          = SafeVal 'netBlock' ([ordered]@{ state = 'unavailable' })
+            throttle         = [ordered]@{}
+            environment      = [ordered]@{ fps_source = [string](SafeVal 'FpsSource' 'presentmon') }
+            cpu_thermal      = [ordered]@{}
+            cpu_extra        = [ordered]@{}
+            memory           = [ordered]@{}
+            background_proc  = SafeVal 'bgProc' ([ordered]@{ state = 'unavailable' })
+            limit            = SafeVal 'limit' ([ordered]@{ kind = 'indistinct' })
+        }
+        $degraded | ConvertTo-Json -Depth 6 | Out-File -FilePath $jsonOut -Encoding UTF8
+        Write-Host ('  JSON summary（降级）: ' + $jsonOut) -ForegroundColor Yellow
+    } catch {
+        # 最后防线：连结构化 builder 都挂了，也要留下一个能被 ConvertFrom-Json 解析的最小对象
+        Write-Host ('  [!] 降级 JSON builder 出错: ' + $_.Exception.Message) -ForegroundColor Red
+        try {
+            $minimal = [ordered]@{ schema_version = 5; run = ('perf_' + (Get-Date -Format 'yyyyMMdd_HHmmss')); avg_fps = 0; frames = 0; analysis_error = ('分析阶段第 ' + $eline + ' 行出错: ' + $emsg); quality = [ordered]@{ level = 'caution'; checks = @() }; verdicts = @(); environment = [ordered]@{ fps_source = 'presentmon' } }
+            $minimal | ConvertTo-Json -Depth 4 | Out-File -FilePath $jsonOut -Encoding UTF8
+            Write-Host ('  JSON summary（最小降级）: ' + $jsonOut) -ForegroundColor Yellow
+        } catch {
+            Write-Host ('  [!] 最小降级 JSON 也失败: ' + $_.Exception.Message) -ForegroundColor Red
+        }
+    }
+    break
+}
+
 # ---------------- 供电侧：采集窗口内的电源中断 + 近 24 小时异常关机/硬件错误 ----------------
 # 说明：105 = 「电源来源变化」（拔/插交流电、掉电切电池都会记）；41 / 6008 是非正常关机；
 # WHEA-Logger 是硬件错误（供电/PCIe 问题会报在这里）。一律只读事件日志，不猜。

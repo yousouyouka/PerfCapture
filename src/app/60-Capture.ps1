@@ -362,7 +362,25 @@ $script:Timer.Add_Tick({
         if ($form.WindowState -eq 'Minimized') { $form.WindowState = 'Normal'; $form.Activate() }
         Send-ToUi @{ type = 'progress'; pct = 100 }
 
-        try { Receive-Job $script:Job -ErrorAction SilentlyContinue | ForEach-Object { if ($_ -ne '') { Send-Log ([string]$_) } } } catch { }
+        # 2.2.13：上面增量转发已经用 -Keep 读过全部输出，这里若再 Receive-Job 会把整段日志重发一遍
+        # （用户看到采集输出出现两遍）。改为只补发 LogIdx 之后的增量。
+        try {
+            $tail = @(Receive-Job $script:Job -Keep -ErrorAction SilentlyContinue)
+            if ($tail.Count -gt $script:LogIdx) {
+                for ($i = $script:LogIdx; $i -lt $tail.Count; $i++) {
+                    $line = [string]$tail[$i]
+                    if ($line.Trim() -ne '') { Send-Log $line 'ln-warn' }
+                }
+                $script:LogIdx = $tail.Count
+            }
+        } catch { }
+        # 2.2.13：把 Job 的错误流转发出来（以前被吞掉，采集失败时用户看不到任何原因）
+        try {
+            foreach ($e in @($script:Job.Error)) {
+                if ($e) { Send-Log ('引擎错误: ' + [string]$e) 'ln-warn' }
+            }
+        } catch { }
+        Write-AppLog ('采集 Job 结束: State=' + [string]$script:Job.State + '，错误数=' + @($script:Job.Error).Count)
         try { Remove-Job $script:Job -Force -ErrorAction SilentlyContinue } catch { }
         $script:Job = $null
 
@@ -372,8 +390,15 @@ $script:Timer.Add_Tick({
                    Where-Object { $script:Before -notcontains $_.Name } |
                    Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if (-not $newFile) {
+            # 2.2.13：兜底再找一次——按采集开始时间之后写入的 JSON 取最新的，
+            # 防止 Before 快照与文件名时间戳不一致时把已生成的结果误判成「没有」。
+            $newFile = Get-ChildItem $script:OutDir -Filter '*.json' -ErrorAction SilentlyContinue |
+                       Where-Object { $_.LastWriteTime -ge $script:T0.AddSeconds(-2) } |
+                       Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        }
+        if (-not $newFile) {
             Send-ToUi @{ type = 'status'; text = '采集失败：没有生成结果' }
-            Send-Log '失败: 采集没有生成结果文件' 'ln-warn'
+            Send-Log '失败: 采集没有生成结果文件（引擎日志见上方「引擎错误」行）' 'ln-warn'
         } else {
             $data = $null
             try { $data = Get-Content $newFile.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
@@ -391,6 +416,11 @@ $script:Timer.Add_Tick({
                 if ($null -ne $data.display_latency_avg_ms) { Send-Log ('  上屏延迟  ' + $data.display_latency_avg_ms + ' ms') }
                 if ($null -ne $data.pc_latency_avg_ms) { Send-Log ('  PC 延迟   ' + $data.pc_latency_avg_ms + ' ms') }
                 Send-Log '  报告已显示在右侧，需要文件请点「导出报告」' 'ln-accent'
+                # 2.2.13：降级报告（分析阶段出错）明确告知用户，别让人以为数据全对
+                if ($data.PSObject.Properties.Name -contains 'analysis_error' -and $data.analysis_error) {
+                    Send-ToUi @{ type = 'status'; text = '采集完成（部分指标不可用）' }
+                    Send-Log ('  注意: ' + [string]$data.analysis_error) 'ln-warn'
+                }
                 # webhook（2.2.11）：只发一段摘要；开关关闭 / 事件未勾选时 Send-PerfWebhook 内部直接返回
                 if (Get-Command Send-PerfWebhook -ErrorAction SilentlyContinue) {
                     try {

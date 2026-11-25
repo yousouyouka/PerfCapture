@@ -144,6 +144,7 @@ function saveSettings() {
       netAlertDayMB: parseInt($('#netAlertDay').value, 10) || 0,
       netAlertMonthMB: parseInt($('#netAlertMonth').value, 10) || 0,
       netKeepDays: parseInt($('#netKeepDays').value, 10) || 400,
+      netTotalScope: ($('#netTotalScopeSel') && $('#netTotalScopeSel').value === 'all') ? 'all' : 'physical',
       netAlertIfMB: (window.PerfNetwork && window.PerfNetwork.alertIfValue)
         ? window.PerfNetwork.alertIfValue() : {},
       webhook: {
@@ -168,7 +169,7 @@ function saveSettings() {
 ['#seconds', '#chkMin', '#chkSound'].forEach(sel => {
   $(sel).addEventListener('change', () => { if (sel === '#seconds') markPresetCustom(); saveSettings(); });
 });
-['#netAlertDay', '#netAlertMonth', '#netKeepDays'].forEach(sel => {
+['#netAlertDay', '#netAlertMonth', '#netKeepDays', '#netTotalScopeSel'].forEach(sel => {
   $(sel).addEventListener('change', () => saveSettings());
 });
 const netDnsEl = $('#chkNetDns');

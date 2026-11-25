@@ -673,6 +673,13 @@
               <span data-i18n="net.keepDays">历史保留 (天)</span>
               <input id="netKeepDays" class="input input-num" type="number" min="30" max="3650" step="10" value="400">
             </label>
+            <label class="nt-field">
+              <span data-i18n="net.scopeLabel">合计口径</span>
+              <select id="netTotalScopeSel" class="input">
+                <option value="physical" data-i18n="net.scopePhysical">物理接口（默认）</option>
+                <option value="all" data-i18n="net.scopeAll">含虚拟接口（VPN 双计）</option>
+              </select>
+            </label>
             <label class="check nt-dns-check"><input id="chkNetDns" type="checkbox"><span data-i18n="settings.netDns">连接视图显示远程主机名（反向 DNS）</span></label>
           </div>
           <div class="setting-label"><small data-i18n="settings.netDnsHint">反向 DNS 默认关闭；开启后会对连接的远程地址做有限次的域名反查，只在本机使用</small></div>

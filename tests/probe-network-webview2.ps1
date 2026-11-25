@@ -204,6 +204,28 @@ Assert ($rPkt.cmd1 -eq 'pktmon filter add -p 443') '过滤命令与官方文档�
 Assert ($rPkt.cmd4 -eq 'pktmon etl2pcap PktMon.etl --out PktMon.pcapng') '转换命令是官方 etl2pcap'
 Assert ($rPkt.copyBtn -eq $true -and $rPkt.copyRect.w -gt 0) '复制按钮真实可见'
 
+# ---- 4c. 批次 B：合计口径开关 ----
+$rScope = Exec @"
+(function(){
+  var el = document.getElementById('netTotalScopeSel');
+  /* 用小速率样本避免 MB/s 四舍五入掩盖差异 */
+  window.PerfNetwork.handle({ type: 'netSample', sample: { at: 'scope', ifs: [
+    { ifIndex: 5, name: 'W', kind: 'wifi', status: 'Up', recvBps: 1000, sentBps: 0, recvTotal: 0, sentTotal: 0 },
+    { ifIndex: 12, name: 'V', kind: 'virtual', status: 'Up', recvBps: 1000, sentBps: 0, recvTotal: 0, sentTotal: 0 }
+  ] } });
+  var before = document.getElementById('netTotalRecv').textContent;
+  if (el) { el.value = 'all'; window.PerfNetwork.setScope('all'); }
+  var after = document.getElementById('netTotalRecv').textContent;
+  var label = (document.getElementById('netTotalScope')||{}).textContent || '';
+  if (el) { el.value = 'physical'; window.PerfNetwork.setScope('physical'); }
+  return JSON.stringify({ exists: !!el, def: el ? el.value : '', before: before, after: after, label: label,
+    options: el ? el.options.length : 0 });
+})()
+"@
+Assert ($rScope.exists -eq $true -and $rScope.options -eq 2) '网络设置卡有合计口径选择框（两个选项）'
+Assert ($rScope.before -ne $rScope.after) "切换口径后合计数字实时变化" "切换口径后合计未变化（$($rScope.before) → $($rScope.after)）"
+Assert ($rScope.label -match '含虚拟|Including|仮想') '合计口径标签随开关本地化更新'
+
 # ---- 5. 第二轮验收三条：热键搬家 / 告警卡位置与排版（2.2.1） ----
 $r6 = Exec @"
 (function(){

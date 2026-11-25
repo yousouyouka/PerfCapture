@@ -281,6 +281,23 @@ function Get-NetKeepDays {
     return $n
 }
 
+# 总量口径（2.2.14 批次 B）：physical（默认）只算 Wi-Fi / 以太网；all 含 VPN / 虚拟网卡。
+# 这是「展示口径」开关，不做任何自动去重：VPN 双计仍然存在，只是用户选择要不要看进合计。
+function Get-NetTotalScope {
+    $s = 'physical'
+    try { $s = ([string]$script:Cfg.netTotalScope).ToLowerInvariant() } catch { }
+    if ($s -ne 'all') { $s = 'physical' }
+    return $s
+}
+function Test-NetScopeInterface([string]$Kind) {
+    if ((Get-NetTotalScope) -eq 'all') { return $true }
+    return ($Kind -eq 'wifi' -or $Kind -eq 'ethernet')
+}
+function Set-NetTotalScope([string]$Scope) {
+    if ($Scope -notin @('physical', 'all')) { return }
+    if ($script:NetConsumers.ContainsKey('page')) { Send-NetTotals }
+}
+
 # 改小保留天数时立即裁剪并回写，不等下次启动（否则旧数据会继续留在盘上）。
 function Set-NetRetention([int]$Days) {
     if ($Days -lt 30 -or $Days -gt 3650) { return }
@@ -545,7 +562,7 @@ function Get-NetDaySum([string]$DayKey) {
     if ($dayNode) {
         foreach ($idx in $dayNode.Keys) {
             $kind = if ($script:NetMeta.ContainsKey($idx)) { $script:NetMeta[$idx].kind } else { 'other' }
-            if ($kind -ne 'wifi' -and $kind -ne 'ethernet') { continue }
+            if (-not (Test-NetScopeInterface $kind)) { continue }
             $r += [double]$dayNode[$idx].r
             $s += [double]$dayNode[$idx].s
         }
@@ -553,7 +570,7 @@ function Get-NetDaySum([string]$DayKey) {
     if ($DayKey -eq $script:NetDayKey -and $script:NetDayAcc.Count -gt 0) {
         foreach ($idx in $script:NetDayAcc.Keys) {
             $kind = if ($script:NetMeta.ContainsKey($idx)) { $script:NetMeta[$idx].kind } else { 'other' }
-            if ($kind -ne 'wifi' -and $kind -ne 'ethernet') { continue }
+            if (-not (Test-NetScopeInterface $kind)) { continue }
             $r += [double]$script:NetDayAcc[$idx].r
             $s += [double]$script:NetDayAcc[$idx].s
         }
@@ -631,6 +648,7 @@ function Get-NetTotalsSnapshot {
         months= $monthsArr
         ifDays= $ifDays
         meta  = $metaOut
+        scope = Get-NetTotalScope
     }
 }
 
@@ -654,7 +672,7 @@ function Update-NetUiRatesFromSample($sample) {
         $idx = 0
         try { $idx = [int]$ifi.ifIndex } catch { }
         $kind = if ($script:NetMeta.ContainsKey($idx)) { [string]$script:NetMeta[$idx].kind } else { [string]$ifi.kind }
-        if ($kind -ne 'wifi' -and $kind -ne 'ethernet') { continue }
+        if (-not (Test-NetScopeInterface $kind)) { continue }
         if ($null -ne $ifi.recvBps) { $rr += [double]$ifi.recvBps; $any = $true }
         if ($null -ne $ifi.sentBps) { $ss += [double]$ifi.sentBps }
     }

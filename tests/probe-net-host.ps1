@@ -222,6 +222,24 @@ if ($mapConn['beta'] -and -not $mapConn['beta'].PSObject.Properties['ln']) { Ok 
 $connJson = @{ sample = @{ conns = $hostConns } } | ConvertTo-Json -Depth 6 -Compress
 if ($connJson -match '"ln":"WLAN"' -and $connJson -match '"lk":"virtual"') { Ok '归因字段可序列化下发给界面' } else { Bad '归因字段序列化丢失' }
 
+# ---- 12. 2.2.14 批次 B：总量口径切换（物理 / 含虚拟） ----
+$script:Cfg.netTotalScope = 'all'
+if ((Get-NetTotalScope) -eq 'all' -and (Test-NetScopeInterface 'virtual')) { Ok '口径 all：虚拟网卡计入合计' } else { Bad '口径 all 未把虚拟网卡计入' }
+$script:Cfg.netTotalScope = 'bogus'
+if ((Get-NetTotalScope) -eq 'physical' -and -not (Test-NetScopeInterface 'virtual')) { Ok '非法口径回落 physical（老配置/误配不炸）' } else { Bad '非法口径未回落 physical' }
+$script:Cfg.netTotalScope = 'physical'
+$scopeDay = '2020-01-02'
+$script:NetDays[$scopeDay] = @{ 5 = @{ r = 100; s = 10 }; 12 = @{ r = 50; s = 5 } }
+$script:NetMeta[12] = @{ name = 'VPN'; kind = 'virtual' }
+$physSum = Get-NetDaySum $scopeDay
+if ([double]$physSum.recv -eq 100 -and [double]$physSum.sent -eq 10) { Ok 'physical 口径日汇总只含 WLAN（100/10）' } else { Bad ('physical 日汇总错误: ' + ($physSum | ConvertTo-Json -Compress)) }
+$script:Cfg.netTotalScope = 'all'
+$allSum = Get-NetDaySum $scopeDay
+if ([double]$allSum.recv -eq 150 -and [double]$allSum.sent -eq 15) { Ok 'all 口径日汇总含 VPN（150/15）' } else { Bad ('all 日汇总错误: ' + ($allSum | ConvertTo-Json -Compress)) }
+$snapshotScope = Get-NetTotalsSnapshot
+if ($snapshotScope.scope -eq 'all') { Ok 'netTotals.scope 下发当前口径（前端可自证）' } else { Bad 'netTotals 缺 scope 字段' }
+$script:Cfg.netTotalScope = 'physical'
+
 # ---- 清理 ----
 Stop-NetSampler
 try { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue } catch { }

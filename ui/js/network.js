@@ -16,7 +16,9 @@
     filters: { q: '', proto: '', svc: '' },
     svcSig: '',
     /* 2.2.9 按接口每日阈值：接口名 -> MB（0 / 缺项 = 不单独提醒） */
-    alertIf: {}
+    alertIf: {},
+    /* 2.2.14 批次 B：合计口径 physical（默认） / all；只影响合计数字，不改每卡明细 */
+    scope: 'physical'
   };
 
   function $(id) { return document.getElementById(id); }
@@ -164,10 +166,10 @@
     for (const [idx, row] of Array.from(state.rows)) {
       if (!seen.has(idx)) { row.card.remove(); state.rows.delete(idx); state.history.delete(idx); }
     }
-    /* 头部合计：只算物理接口（Wi-Fi / 以太网），口径见口径说明 */
+    /* 头部合计：默认只算物理接口；切换到 all 后含虚拟网卡（VPN 双计如实保留） */
     let rSum = null, sSum = null, tR = 0, tS = 0, phys = 0;
     for (const x of ifs) {
-      if (x.kind !== 'wifi' && x.kind !== 'ethernet') continue;
+      if (!inScope(x.kind)) continue;
       phys++;
       if (x.recvBps != null) rSum = (rSum || 0) + x.recvBps;
       if (x.sentBps != null) sSum = (sSum || 0) + x.sentBps;
@@ -177,12 +179,20 @@
     paintTotals(rSum, sSum, phys, tR, tS);
   }
 
+  function inScope(kind) {
+    return state.scope === 'all' || kind === 'wifi' || kind === 'ethernet';
+  }
+  function setScope(scope) {
+    state.scope = (scope === 'all') ? 'all' : 'physical';
+    if (state.lastSample) { try { renderSample(state.lastSample); } catch (e) { } }
+  }
   function paintTotals(rSum, sSum, phys, tR, tS) {
     const rv = $('netTotalRecv'), sv = $('netTotalSent'), scope = $('netTotalScope');
     const tv = $('netTotalAcc');
     if (rv) rv.textContent = fmtRate(rSum == null ? null : rSum);
     if (sv) sv.textContent = fmtRate(sSum == null ? null : sSum);
-    if (scope) scope.textContent = t('net.totalScope', '物理接口合计') + (phys ? ' · ' + phys : '');
+    if (scope) scope.textContent = t(state.scope === 'all' ? 'net.totalScopeAll' : 'net.totalScope',
+      state.scope === 'all' ? '含虚拟接口合计' : '物理接口合计') + (phys ? ' · ' + phys : '');
     if (tv) tv.textContent = t('net.totalAcc', '本次累计 ↓{r} · ↑{s}')
       .replace('{r}', fmtTotal(tR == null ? null : tR)).replace('{s}', fmtTotal(tS == null ? null : tS));
   }
@@ -659,6 +669,7 @@
   window.PerfNetwork = {
     handle: handle, refresh: refresh, state: state, applyConnFilters: applyConnFilters,
     exportRows: exportRows, buildCsv: buildCsv, buildJson: buildJson, doExport: doExport,
-    setAlertIf: setAlertIf, alertIfValue: alertIfValue, copyPktmonCommand: copyPktmonCommand
+    setAlertIf: setAlertIf, alertIfValue: alertIfValue, copyPktmonCommand: copyPktmonCommand,
+    setScope: setScope, inScope: inScope
   };
 })();

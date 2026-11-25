@@ -100,6 +100,15 @@ ok(cards.length === 3, '三块网卡三张卡', '实际 ' + cards.length);
 ok(ids.netEmpty.hidden === true, '有数据时空状态隐藏');
 ok(ids.netTotalRecv.textContent === '2.5 KB/s', '下行合计只算物理接口（1546+1024=2570 → 2.5 KB/s）', '实际 ' + ids.netTotalRecv.textContent);
 ok(ids.netTotalSent.textContent === '400 B/s', '上行合计不含虚拟网卡', '实际 ' + ids.netTotalSent.textContent);
+/* 2.2.14 批次 B：口径切换只改合计，不改每卡 */
+P.setScope('all');
+ok(ids.netTotalRecv.textContent === '3.3 KB/s' && ids.netTotalSent.textContent === '440 B/s',
+  '切到含虚拟后合计包含 VPN（2570+800 / 400+40）',
+  '实际 ' + ids.netTotalRecv.textContent + ' / ' + ids.netTotalSent.textContent);
+ok(ids.netTotalScope.textContent.indexOf('含虚拟接口合计') >= 0, '合计口径标签随开关切换', ids.netTotalScope.textContent);
+ok(ids.netIfs.children.length === 3, '切口径不增删网卡卡片');
+P.setScope('physical');
+ok(ids.netTotalRecv.textContent === '2.5 KB/s', '切回物理口径恢复原值', ids.netTotalRecv.textContent);
 const wifiCard = cards.find((c) => c.children[0].children[0].textContent === 'WLAN');
 ok(!!wifiCard, '找到 WLAN 卡');
 ok(wifiCard.children[0].children[1].dataset.kind === 'wifi', 'Wi-Fi 徽标 data-kind=wifi');

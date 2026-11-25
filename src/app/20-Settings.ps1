@@ -20,6 +20,9 @@ function New-DefaultConfig {
         netAlertIfMB = @{}
         # 历史保留天数（2.2.9）：30–3650，默认 400；改小立即裁剪
         netKeepDays = 400
+        # 总量口径（2.2.14 批次 B）：physical = 只算物理网卡（默认）；all = 含 VPN / 虚拟网卡。
+        # 只影响 L1 合计数字（实时合计 / 今日 / 本月 / 历史 / 托盘），不折算、不去重。
+        netTotalScope = 'physical'
         # 反向 DNS（2.2.1）：连接视图里把远程 IP 解析成主机名；默认关（隐私优先）
         netReverseDns = $false
         # webhook 通知（2.2.11）：默认关闭；只向白名单内的 HTTPS 地址发送文本摘要
@@ -135,6 +138,15 @@ function Set-ConfigValue {
             $script:Cfg.netAlertIfMB = $h
         }
         'netReverseDns' { if ($Value -is [bool]) { $script:Cfg.netReverseDns = $Value; if (Get-Command Set-NetReverseDns -ErrorAction SilentlyContinue) { Set-NetReverseDns $Value } } }
+        'netTotalScope' {
+            # 只认两个口径值；非法值一律忽略，老配置缺键由 New-DefaultConfig 兜底为 physical
+            $scope = ([string]$Value).ToLowerInvariant()
+            if ($scope -in @('physical', 'all')) {
+                $script:Cfg.netTotalScope = $scope
+                if (Get-Command Set-NetTotalScope -ErrorAction SilentlyContinue) { Set-NetTotalScope $scope }
+            }
+            else { Write-AppLog ("配置 netTotalScope=$Value 非法（physical/all），已忽略") 'WARN' }
+        }
         'webhook' {
             # 整块字段级覆盖（2.2.11）：开关 / URL / 事件勾选；URL 必须过白名单（模块未加载时先原样保存，
             # 发送前还有一次 Test-WebhookUrl 兜底，非法地址永远不会被请求）
@@ -295,7 +307,7 @@ if (Test-Path $script:CfgPath) {
         # 以前只写不读，重启后又被默认值覆盖（用户选的档位与预热时长静默丢失）。
         foreach ($k in 'theme', 'language', 'seconds', 'minimize', 'sound', 'skip',
                        'preset', 'customBase', 'warmup', 'lastPid', 'windowW', 'windowH',
-                       'netAlertDayMB', 'netAlertMonthMB', 'netAlertIfMB', 'netKeepDays', 'netReverseDns', 'webhook',
+                       'netAlertDayMB', 'netAlertMonthMB', 'netAlertIfMB', 'netKeepDays', 'netReverseDns', 'netTotalScope', 'webhook',
                        'closeToTray', 'autoStart') {
             if ($null -ne $j.$k) { Set-ConfigValue $k $j.$k }
         }

@@ -31,6 +31,7 @@ function qualityBanner(r) {
     else if (code === 'partial') txt = fillParams(t('report.quality.partial', '有效时长只占采集窗口的 {pct}%：中间有停帧，数值偏乐观。'), { pct: c.pct });
     else if (code === 'targetLost') txt = fillParams(t('report.quality.targetLost', '有 {pct}% 的采样时间游戏不在前台：画面可能被其它窗口干扰。'), { pct: c.pct });
     else if (code === 'gpuSparse') txt = fillParams(t('report.quality.gpuSparse', 'GPU 指标只有 {pct}% 的采样取到：GPU 相关结论请谨慎。'), { pct: c.pct });
+    else if (code === 'netCoverage') txt = fillParams(t('report.quality.netCoverage', '进程网络用量只覆盖同期网卡流量的 {pct}%：按进程归因可能不完整，相关结论请谨慎。'), { pct: c.pct });
     if (!txt) return;
     lines += `<div class="rp-q-line">· ${escapeHtml(txt)}</div>`;
   });

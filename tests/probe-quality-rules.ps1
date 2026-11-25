@@ -76,6 +76,21 @@ Write-Host '== 10. 边界值：正好 300 帧 / 10 秒不报警 ==' -ForegroundC
 $q = Get-CaptureQuality -Frames 300 -EffectiveSeconds 10 -WallSeconds 10 -ForegroundPct 70
 Assert ($q.level -eq 'ok') '边界值判 ok（阈值是「小于」才报）' ('实际 ' + $q.level)
 
+Write-Host '== 10. 2.2.14 批次 C：L2 覆盖率不足 → caution ==' -ForegroundColor Cyan
+$q = Get-CaptureQuality -Frames 4000 -EffectiveSeconds 110 -WallSeconds 120 -ForegroundPct 100 -NetCoveragePct 35
+Assert ($q.level -eq 'caution') '覆盖率 35% 判 caution' ('实际 ' + $q.level)
+Assert ((Codes $q) -contains 'netCoverage') '含 netCoverage' ((Codes $q) -join ',')
+$c = @($q.checks | Where-Object { $_.code -eq 'netCoverage' })[0]
+Assert ([double]$c.pct -eq 35) '净覆盖率原始值保留在检查项里' ([string]$c.pct)
+
+Write-Host '== 11. 覆盖率边界 / 未评估 ==' -ForegroundColor Cyan
+$q = Get-CaptureQuality -Frames 4000 -EffectiveSeconds 110 -WallSeconds 120 -ForegroundPct 100 -NetCoveragePct 60
+Assert ($q.level -eq 'ok' -and @($q.checks).Count -eq 0) '覆盖率 60% 不误报'
+$q = Get-CaptureQuality -Frames 4000 -EffectiveSeconds 110 -WallSeconds 120 -ForegroundPct 100
+Assert (@($q.checks).Count -eq 0) '未采进程流量时不评估（不写「通过」）'
+$q = Get-CaptureQuality -Frames 120 -EffectiveSeconds 6 -WallSeconds 120 -ForegroundPct 40 -NetCoveragePct 20
+Assert ($q.level -eq 'blocked' -and ((Codes $q) -contains 'netCoverage')) 'blocked 优先，但覆盖率项仍列出' ((Codes $q) -join ',')
+
 Write-Host ''
 if ($script:fail -gt 0) {
     Write-Host ('== 失败 ' + $script:fail + ' 项 / 通过 ' + $script:pass + ' 项 ==') -ForegroundColor Red

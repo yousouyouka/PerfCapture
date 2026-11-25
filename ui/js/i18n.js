@@ -757,6 +757,7 @@ const I18N = {
     'report.quality.partial': '有效时长只占采集窗口的 {pct}%：中间有停帧，数值偏乐观。',
     'report.quality.targetLost': '有 {pct}% 的采样时间游戏不在前台：画面可能被其它窗口干扰。',
     'report.quality.gpuSparse': 'GPU 指标只有 {pct}% 的采样取到：GPU 相关结论请谨慎。',
+    'report.quality.netCoverage': '进程网络用量只覆盖同期网卡流量的 {pct}%：按进程归因可能不完整，相关结论请谨慎。',
     /* 卡顿时刻（2.1.15） */
     'report.sc.title': '卡顿时刻',
     'report.sc.cap': '最严重的 {n} 段；列出每段前后 ±{w} 秒的平均值。逐帧与传感器两路数据不同源，按采集进度比例对齐，误差约 {tol} 秒——不要当成精确到毫秒的因果证据。',
@@ -1656,6 +1657,7 @@ const I18N = {
     'report.quality.partial': 'Effective duration covers only {pct}% of the capture window: there were stalls, so values look optimistic.',
     'report.quality.targetLost': 'The game was not in the foreground for {pct}% of the sampled time: frames may be affected by other windows.',
     'report.quality.gpuSparse': 'GPU metrics were available in only {pct}% of samples: treat GPU conclusions with caution.',
+    'report.quality.netCoverage': 'Per-process network usage covers only {pct}% of adapter traffic in the same window: process attribution may be incomplete; treat related conclusions with caution.',
     'report.sc.title': 'Stutter moments',
     'report.sc.cap': 'The {n} worst segments, each with the average of the ±{w} s around it. Frame and sensor streams come from different sources and are aligned by capture progress, accurate to about {tol} s — do not treat this as millisecond-level causal evidence.',
     'report.sc.capNoTol': 'The {n} worst segments, each with the average of the ±{w} s around it. (No usable sensor samples in this run, so alignment error cannot be stated.)',
@@ -2554,6 +2556,7 @@ const I18N = {
     'report.quality.partial': '有効時間が計測ウィンドウの {pct}% のみです。途中で停止があり、数値は楽観的です。',
     'report.quality.targetLost': 'サンプリング時間の {pct}% でゲームが前面にありませんでした。他のウィンドウの影響を受けている可能性があります。',
     'report.quality.gpuSparse': 'GPU 指標はサンプルの {pct}% でしか取得できていません。GPU に関する結論は慎重に扱ってください。',
+    'report.quality.netCoverage': 'プロセス別ネットワーク使用量は同じ期間の NIC トラフィックの {pct}% しかカバーしていません。プロセス帰属が不完全な可能性があるため、関連する結論は慎重に扱ってください。',
     'report.sc.title': 'スタッターの瞬間',
     'report.sc.cap': '最も重い {n} 区間について、前後 ±{w} 秒の平均を示します。フレームとセンサーは別のデータ源のため計測進捗の比率で対応付けており、誤差は約 {tol} 秒です。ミリ秒単位の因果関係として扱わないでください。',
     'report.sc.capNoTol': '最も重い {n} 区間について、前後 ±{w} 秒の平均を示します。（今回利用できるセンサーサンプルがないため、対応付けの誤差は示せません。）',

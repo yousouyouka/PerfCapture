@@ -69,5 +69,17 @@ Assert ((Get-NetServiceName -Port 0) -eq '') '0 端口返回空串'
 $r7 = Get-NetProcessEventStats -Rows @(@{ pid = 1000; dir = 'recv'; size = 1073741824 }) -GamePid 1000
 Assert ($r7.game.recv -eq 1073741824) '1 GiB 单行聚合正确' ("实际 " + $r7.game.recv)
 
+# 8. 2.2.14 批次 C：L2/L1 覆盖率（纯函数，不采集）
+$c1 = Get-NetL2Coverage -L2Bytes 600 -L1Bytes 1000
+Assert ($c1.pct -eq 60 -and $c1.usable -eq $true) '覆盖率 60% 边界：可用、不误报' ("实际 " + ($c1 | ConvertTo-Json -Compress))
+$c2 = Get-NetL2Coverage -L2Bytes 599 -L1Bytes 1000
+Assert ($c2.pct -eq 60 -and $c2.usable -eq $true) '599/1000 四舍五入到 60%，不报 caution（与 quality 阈值同口径）' ("实际 " + $c2.pct)
+$c3 = Get-NetL2Coverage -L2Bytes 300 -L1Bytes 1000
+Assert ($c3.pct -eq 30 -and $c3.usable -eq $false) '覆盖率 30% 判不可用' ("实际 " + ($c3 | ConvertTo-Json -Compress))
+$c4 = Get-NetL2Coverage -L2Bytes 2000 -L1Bytes 1000
+Assert ($c4.pct -eq 100) 'L2 > L1（双计）截到 100%，不误当更高可信度' ("实际 " + $c4.pct)
+Assert ($null -eq (Get-NetL2Coverage -L2Bytes 100 -L1Bytes 0)) 'L1 基准为 0 时不下判断（返回 null）'
+Assert ($null -eq (Get-NetL2Coverage -L2Bytes 100 -L1Bytes $null)) 'L1 缺失时不下判断（返回 null）'
+
 Write-Host ''
 if ($fail -eq 0) { Write-Host "== net-rules 全部通过（$pass 项）==" -ForegroundColor Green } else { Write-Host "== 失败 $fail 项 ==" -ForegroundColor Red; exit 1 }

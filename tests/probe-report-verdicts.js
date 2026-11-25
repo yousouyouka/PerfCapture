@@ -91,6 +91,11 @@ assert(ctx.bgProcBlock({ background_proc: { state: 'skipped' } }) === '', '用�
 assert(ctx.bgProcBlock({ background_proc: { state: 'noSamples' } }) === '', '没采到时不渲染');
 assert(ctx.bgProcBlock({}) === '', '老报告不渲染');
 
+/* ── 5b. 2.2.14 批次 C：L2 覆盖率不足降档提示 ── */
+const hQ = ctx.qualityBanner({ quality: { level: 'caution', checks: [{ code: 'netCoverage', level: 'caution', pct: 37 }] } });
+assert(hQ.includes('37%') && hQ.includes('进程网络用量'), 'quality 横幅渲染 netCoverage 提示与原始百分比');
+assert(ctx.qualityBanner({ quality: { level: 'ok', checks: [] } }) === '', '无检查项时不占版面');
+
 /* ── 6. 三语：同一份数据切换语言后结论随语言走 ── */
 vm.runInContext("LANG = 'en-US'", ctx);
 const hEn = ctx.limitBlock(rThermal);

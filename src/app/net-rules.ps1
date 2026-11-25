@@ -62,6 +62,28 @@ function Get-NetProcessEventStats {
     }
 }
 
+# L2 对 L1 覆盖率（2.2.14 · 批次 C）：纯函数，不采集、不读文件。
+# L1 = 采集窗口内物理网卡计数器差分（引擎喂入）；L2 = ETL 聚合出的进程收发字节和。
+# 两者口径不同（ETW 按 socket、L1 按网卡），覆盖率只是「够不够支撑进程结论」的提示，
+# 不是精确比例；L2 > L1（VPN/环回双计）截到 100%，不把 >100% 当成更可信。
+$script:NetMinL2CoveragePct = 60
+function Get-NetL2Coverage {
+    param([double]$L2Bytes = 0, $L1Bytes = $null)
+    if ($null -eq $L1Bytes) { return $null }
+    $l1 = 0.0
+    try { $l1 = [double]$L1Bytes } catch { return $null }
+    if ($l1 -le 0) { return $null }       # 没有 L1 基准就不下判断（不写「通过」）
+    $l2 = [math]::Max(0.0, $L2Bytes)
+    $pct = [math]::Min(100.0, 100.0 * $l2 / $l1)
+    $pctR = [math]::Round($pct, 0)
+    return [ordered]@{
+        pct      = $pctR
+        l1Bytes  = [math]::Round($l1, 0)
+        l2Bytes  = [math]::Round($l2, 0)
+        usable   = ($pctR -ge $script:NetMinL2CoveragePct)
+    }
+}
+
 # 端口 → 服务推断（按端口映射，如实标注「推断」；QUIC 与 HTTPS 同为 UDP 443 不可分）
 function Get-NetServiceName {
     param([int]$Port, [string]$Proto = 'TCP')

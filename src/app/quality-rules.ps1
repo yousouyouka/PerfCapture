@@ -17,6 +17,7 @@ $script:QualityMinSeconds       = 10     # 低于此时长，同上
 $script:QualityMinForegroundPct = 70     # 前台占比低于此值，说明采集期间被切走
 $script:QualityMinGpuSamplePct  = 50     # GPU 指标可用样本低于此比例，GPU 结论需谨慎
 $script:QualityMinCoveragePct   = 60     # 有效时长占采集窗口低于此比例，说明中间停帧
+$script:QualityMinNetCoveragePct = 60    # L2 进程字节对 L1 网卡字节的覆盖率低于此比例，进程结论需谨慎
 
 # 返回 ordered hashtable，可直接并进 summary / JSON：
 #   level  : blocked / caution / ok
@@ -31,7 +32,8 @@ function Get-CaptureQuality {
         $ForegroundPct = $null,
         [bool]$GpuRequested = $false,
         [int]$SensorSamples = 0,
-        [int]$GpuSamplesOk = 0
+        [int]$GpuSamplesOk = 0,
+        $NetCoveragePct = $null
     )
 
     $checks = New-Object System.Collections.ArrayList
@@ -87,6 +89,19 @@ function Get-CaptureQuality {
                 level   = 'caution'
                 pct     = [math]::Round($okPct, 0)
                 samples = $SensorSamples
+            })
+        }
+    }
+
+    # 6) L2 进程归因对 L1 网卡总量覆盖率过低 —— 只在「确实采了进程流量且拿到 L1 基准」时评估。
+    #    只降档到 caution，不阻断整份报告：帧数据仍然有效，只是进程结论不能全信。
+    if ($null -ne $NetCoveragePct) {
+        $nc = [double]$NetCoveragePct
+        if ($nc -lt $script:QualityMinNetCoveragePct) {
+            [void]$checks.Add([ordered]@{
+                code  = 'netCoverage'
+                level = 'caution'
+                pct   = [math]::Round($nc, 0)
             })
         }
     }

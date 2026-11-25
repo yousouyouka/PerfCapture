@@ -66,6 +66,28 @@ foreach ($m in @('platform-rules.ps1', 'vendor-sensor.ps1', 'cpu-throttle.ps1', 
     if (Test-Path -LiteralPath $mp) { . $mp }
 }
 
+# L1 基准（2.2.14 · 批次 C）：采集窗口内物理网卡计数器差分，给 L2 进程归因算覆盖率。
+# 只读、无需管理员；拿不到就返回 $null（quality 不评估，绝不写「通过」）。
+function Get-NetL1BytesForQuality {
+    $byName = @{}
+    try { foreach ($a in @(Get-NetAdapter -ErrorAction SilentlyContinue)) {
+        if ($a.Virtual) { continue }
+        try { $byName[[string]$a.Name] = $true } catch { }
+    } } catch { }
+    $total = 0.0; $any = $false
+    try {
+        foreach ($s in @(Get-NetAdapterStatistics -ErrorAction SilentlyContinue)) {
+            if (-not $byName.ContainsKey([string]$s.Name)) { continue }
+            try {
+                if ($null -ne $s.ReceivedBytes) { $total += [double]$s.ReceivedBytes; $any = $true }
+                if ($null -ne $s.SentBytes) { $total += [double]$s.SentBytes; $any = $true }
+            } catch { }
+        }
+    } catch { }
+    if (-not $any) { return $null }
+    return $total
+}
+
 # ---------------------------------------------------------------- elevation
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin -and -not $NoElevate) {
@@ -707,6 +729,7 @@ Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(pre
 $pmArgs = @('--process_id', "$GamePid", '--output_file', $pmCsv, '--v2_metrics', '--no_console_stats')
 Write-Host ('Capturing ' + $Seconds + ' s ...') -ForegroundColor Green
 $capStartTime = Get-Date
+$netL1Start = Get-NetL1BytesForQuality
 $pmProc = Start-Process $pmExe -ArgumentList $pmArgs -PassThru -WindowStyle Hidden
 
 # PresentMon writes the CSV on the first captured frame.
@@ -861,6 +884,11 @@ trap {
 # 说明：105 = 「电源来源变化」（拔/插交流电、掉电切电池都会记）；41 / 6008 是非正常关机；
 # WHEA-Logger 是硬件错误（供电/PCIe 问题会报在这里）。一律只读事件日志，不猜。
 $capEndTime = Get-Date
+$netL1End = Get-NetL1BytesForQuality
+$netL1Bytes = $null
+if ($null -ne $netL1Start -and $null -ne $netL1End -and $netL1End -ge $netL1Start) {
+    $netL1Bytes = $netL1End - $netL1Start
+}
 $powerEvents = $null
 try {
     $ev105 = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 105; StartTime = $capStartTime; EndTime = $capEndTime } -ErrorAction SilentlyContinue)
@@ -1423,6 +1451,17 @@ if ($netState -eq 'ok' -and $netStats) {
     $netBlock.top       = @($netProc)
     $netBlock.csv       = (Split-Path $netCsv -Leaf)
 }
+# 2.2.14 批次 C：L2/L1 覆盖率。只在「进程归因成功 + L1 基准有效」时算；
+# 拿不到基准就留 null，quality 不列检查项（不把「没检查」写成「通过」）。
+$netCoveragePct = $null
+if ($netState -eq 'ok' -and $netStats -and $null -ne $netL1Bytes -and (Get-Command Get-NetL2Coverage -ErrorAction SilentlyContinue)) {
+    $l2Bytes = [double]$netStats.total.recv + [double]$netStats.total.sent
+    $netCov = Get-NetL2Coverage -L2Bytes $l2Bytes -L1Bytes $netL1Bytes
+    if ($netCov -and $null -ne $netCov.pct) {
+        $netCoveragePct = [double]$netCov.pct
+        $netBlock.coverage = $netCov
+    }
+}
 
 $latStat = if ($collectLatency) { Get-Stat $dispLat } else { $null }
 $latP95  = if ($collectLatency) { Get-Percentile $dispLat 0.95 } else { $null }
@@ -1822,7 +1861,7 @@ foreach ($srow in @($sensors)) {
 if (Get-Command Get-CaptureQuality -ErrorAction SilentlyContinue) {
     $quality = Get-CaptureQuality -Frames $frameTimes.Count -EffectiveSeconds $durSec -WallSeconds $wallSec `
         -Stalled $stalled -ForegroundPct $fgPct -GpuRequested $collectGpuUsage `
-        -SensorSamples $gpuSampleTotal -GpuSamplesOk $gpuSampleOk
+        -SensorSamples $gpuSampleTotal -GpuSamplesOk $gpuSampleOk -NetCoveragePct $netCoveragePct
 } else {
     # 模块缺失时如实标 unknown：前端不显示横幅，也不许当成「检查通过」
     $quality = [ordered]@{ level = 'unknown'; checks = @() }

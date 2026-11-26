@@ -486,26 +486,46 @@ Pump 200
 $r18 = Exec @"
 (function(){
   var btn = document.getElementById('netRangeBtn');
-  btn.click();
   var box = document.getElementById('netCal');
+  var displayBefore = getComputedStyle(box).display;
+  btn.click();
   var r = box.getBoundingClientRect();
   var grid = document.getElementById('netCalGrid');
   var days = grid.querySelectorAll('[data-day]').length;
-  return JSON.stringify({ open: !box.hidden, w: r.width, h: r.height, right: r.right, bottom: r.bottom,
+  return JSON.stringify({ open: !box.hidden, displayBefore: displayBefore, displayAfter: getComputedStyle(box).display,
+    w: r.width, h: r.height, right: r.right, bottom: r.bottom,
     vw: window.innerWidth, vh: window.innerHeight, days: days,
     applyText: document.getElementById('netCalApply').textContent.trim(),
     stateText: document.getElementById('netAgentState').textContent });
 })()
 "@
-Assert ($r18.open -eq $true) '点「选择区间」打开日历浮层'
+Assert ($r18.displayBefore -eq 'none') "未点击时日历不可见（display=$($r18.displayBefore)）"
+Assert ($r18.open -eq $true -and $r18.displayAfter -ne 'none') '点「选择区间」后日历才展开'
 Assert ([double]$r18.w -gt 200 -and [double]$r18.h -gt 150) "日历有实际尺寸（$($r18.w)x$($r18.h)）"
 Assert ([double]$r18.right -le ([double]$r18.vw + 1) -and [double]$r18.bottom -le ([double]$r18.vh + 1)) "日历不溢出视口（$($r18.right)/$($r18.vw) · $($r18.bottom)/$($r18.vh)）"
 Assert ($r18.days -ge 28) "日历渲染当月日期（$($r18.days) 天）"
 Assert ($r18.applyText -eq '应用') '应用按钮文案已渲染'
 Assert ($r18.stateText -match '后台累计未开启') "后台累计状态行默认文案（实际 '$($r18.stateText)'）"
 
+$r18b = Exec @"
+(function(){
+  var btn = document.getElementById('netRangeBtn');
+  var box = document.getElementById('netCal');
+  document.querySelector('.net-title-line h1').click();
+  var afterOutside = getComputedStyle(box).display;
+  btn.click();
+  var reopened = getComputedStyle(box).display;
+  document.getElementById('netCalCancel').click();
+  var afterCancel = getComputedStyle(box).display;
+  return JSON.stringify({ afterOutside: afterOutside, reopened: reopened, afterCancel: afterCancel });
+})()
+"@
+Assert ($r18b.afterOutside -eq 'none') "点别处关闭日历（display=$($r18b.afterOutside)）"
+Assert ($r18b.reopened -ne 'none' -and $r18b.afterCancel -eq 'none') '取消按钮关闭日历'
+
 $r19 = Exec @"
 (function(){
+  document.getElementById('netRangeBtn').click();
   var grid = document.getElementById('netCalGrid');
   var list = function(){ return Array.prototype.slice.call(grid.querySelectorAll('[data-day]')); };
   if (list().length < 5) return JSON.stringify({ ok: false });
@@ -513,12 +533,14 @@ $r19 = Exec @"
   list()[4].click();
   var tip = document.getElementById('netCalTip').textContent;
   document.getElementById('netCalApply').click();
-  return JSON.stringify({ ok: true, tip: tip, hidden: document.getElementById('netCal').hidden });
+  return JSON.stringify({ ok: true, tip: tip, hidden: document.getElementById('netCal').hidden,
+    display: getComputedStyle(document.getElementById('netCal')).display });
 })()
 "@
 Pump 250
 $sentRange = ($script:UiMsgs | Where-Object { $_ -match 'netRange' }).Count -gt 0
 Assert ($r19.hidden -eq $true) '选完起止并应用后日历关闭' '应用后日历没有关闭'
+Assert ($r19.display -eq 'none') "应用后日历计算样式为 none（display=$($r19.display)）"
 Assert $sentRange '应用区间后已发送 saveSettings(netRange)' ('没有收到 netRange 命令；最近消息: ' + (($script:UiMsgs | Select-Object -Last 1) -join ''))
 
 $r20 = Exec @"

@@ -77,6 +77,9 @@
   border-radius: 12px; box-shadow: var(--shadow-hover);
   display: flex; flex-direction: column; gap: 0.35rem;
 }
+/* 类选择器的 display 会盖过 [hidden] 的 UA 样式：必须显式关掉，否则日历永远展开。
+   2.2.16：验收抓到的真实问题（探针只断言 hidden 属性，没断言计算样式）。 */
+.nt-cal[hidden] { display: none; }
 .nt-cal-head { display: flex; align-items: center; justify-content: space-between; }
 .nt-cal-title { font-size: 0.7rem; color: var(--text-strong); font-variant-numeric: tabular-nums; }
 .nt-cal-nav {

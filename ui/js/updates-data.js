@@ -19,6 +19,13 @@ window.PerfUpdateAreas = ['capture', 'realtime', 'network', 'other'];
 
 window.PerfUpdates = [
   {
+    date: '2026-11-26', version: '2.2.16',
+    title: '修复区间日历一直展开',
+    items: [
+      ['fix', '区间日历现在只在点「选择区间」后展开；点别处、取消或应用都会关闭。', 'network']
+    ]
+  },
+  {
     date: '2026-11-26', version: '2.2.15',
     title: '后台累计、自定义区间、接口筛选',
     items: [

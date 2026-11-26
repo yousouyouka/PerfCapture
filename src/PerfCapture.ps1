@@ -20,6 +20,7 @@ foreach ($f in @(
     '35-Metrics.ps1',
     'net-store.ps1',
     '36-NetMetrics.ps1',
+    '37-NetAgent.ps1',
     '40-Bridge.ps1',
     '50-Host.ps1',
     '52-Hotkeys.ps1',

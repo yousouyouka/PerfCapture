@@ -144,6 +144,7 @@ function saveSettings() {
       netAlertDayMB: parseInt($('#netAlertDay').value, 10) || 0,
       netAlertMonthMB: parseInt($('#netAlertMonth').value, 10) || 0,
       netKeepDays: parseInt($('#netKeepDays').value, 10) || 400,
+      netBackground: !!$('#chkNetBackground').checked,
       netTotalScope: ($('#netTotalScopeSel') && $('#netTotalScopeSel').value === 'all') ? 'all' : 'physical',
       netAlertIfMB: (window.PerfNetwork && window.PerfNetwork.alertIfValue)
         ? window.PerfNetwork.alertIfValue() : {},
@@ -172,6 +173,8 @@ function saveSettings() {
 ['#netAlertDay', '#netAlertMonth', '#netKeepDays', '#netTotalScopeSel'].forEach(sel => {
   $(sel).addEventListener('change', () => saveSettings());
 });
+const netBgEl = $('#chkNetBackground');
+if (netBgEl) netBgEl.addEventListener('change', () => saveSettings());
 const netDnsEl = $('#chkNetDns');
 if (netDnsEl) netDnsEl.addEventListener('change', () => saveSettings());
 /* webhook（2.2.11）：开关 / URL / 事件勾选改动即保存；测试按钮走宿主命令 */

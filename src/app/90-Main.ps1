@@ -160,6 +160,9 @@ function Invoke-DeferredStartup {
         if (Get-Command Initialize-NetPersistence -ErrorAction SilentlyContinue) { Initialize-NetPersistence }
         if (Get-Command Set-NetConsumer -ErrorAction SilentlyContinue) { Set-NetConsumer 'persist' $true }
         if (Get-Command Set-NetReverseDns -ErrorAction SilentlyContinue) { Set-NetReverseDns ([bool]$script:Cfg.netReverseDns) }
+        # 后台累计（2.2.15 · F2）：按配置校正任务与只读模式；失败只记日志，不影响首屏
+        if (Get-Command Sync-NetBackground -ErrorAction SilentlyContinue) { Sync-NetBackground }
+        if (Get-Command Update-NetWriterMode -ErrorAction SilentlyContinue) { Update-NetWriterMode }
     } catch { }
 
     # 开机自启：按配置校正注册表（配置是唯一事实来源；开关切换时也会即时写入）

@@ -258,6 +258,11 @@
 .nt-field { display: flex; align-items: center; gap: 0.5rem; }
 .nt-field > span { flex: none; width: 7.5rem; font-size: 0.72rem; color: var(--muted); }
 .nt-dns-check { margin-top: 0.15rem; }
+/* 后台累计（2.2.15 · F2）：开关与状态行同一块，状态用颜色区分运行 / 未运行 */
+.nt-bg-row { display: flex; flex-direction: column; gap: 0.2rem; }
+.nt-agent-state { font-size: 0.62rem; color: var(--faint); }
+.nt-agent-state.is-on { color: var(--accent); }
+.nt-agent-state.is-warn { color: var(--warn, var(--muted)); }
 
 /* 按接口每日阈值（2.2.9）：接口名一行一个，末尾 MB 单位 */
 .nt-if-block { display: flex; flex-direction: column; gap: 0.35rem; border-top: 1px solid var(--line); padding-top: 0.55rem; }

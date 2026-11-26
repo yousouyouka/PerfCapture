@@ -18,7 +18,9 @@
     /* 2.2.9 按接口每日阈值：接口名 -> MB（0 / 缺项 = 不单独提醒） */
     alertIf: {},
     /* 2.2.14 批次 B：合计口径 physical（默认） / all；只影响合计数字，不改每卡明细 */
-    scope: 'physical'
+    scope: 'physical',
+    /* 2.2.15 · F2：后台累计代理状态（来自 netTotals.agent） */
+    agent: null
   };
 
   function $(id) { return document.getElementById(id); }
@@ -235,11 +237,36 @@
     }
     renderBars($('netBarsDays'), t.days, true);
     renderBars($('netBarsMonths'), t.months, false);
+    state.agent = t.agent || null;
+    renderAgentState();
     renderAlertIfRows(false);
     const any = (t.days || []).some((x) => (x.recv || 0) + (x.sent || 0) > 0) ||
                 (t.months || []).some((x) => (x.recv || 0) + (x.sent || 0) > 0);
     const he = $('netHistEmpty');
     if (he) he.hidden = any;
+  }
+
+  /* 后台累计状态行（2.2.15 · F2）：未开启 / 运行中（心跳秒数）/ 已开启但代理失联 */
+  function renderAgentState() {
+    const node = $('netAgentState');
+    if (!node) return;
+    const a = state.agent;
+    let cls = 'nt-agent-state';
+    let text = '';
+    if (!a || a.enabled !== true) {
+      text = t('net.bgOff', '后台累计未开启 · 关闭程序后不统计');
+    } else if (a.running) {
+      cls += ' is-on';
+      text = t('net.bgOn', '后台累计运行中 · 心跳 {s} 秒前')
+        .replace('{s}', String(a.ageSec == null ? 0 : a.ageSec));
+    } else {
+      cls += ' is-warn';
+      text = t('net.bgStale', '后台累计已开启，但代理未运行（上次心跳 {s} 秒前）')
+        .replace('{s}', String(a.ageSec == null ? 0 : a.ageSec));
+      if (a.error) text += ' · ' + String(a.error);
+    }
+    node.textContent = text;
+    node.className = cls;
   }
 
   function renderBars(box, arr, isDays) {
@@ -664,6 +691,7 @@
     if (lastTotals) { try { renderTotals(lastTotals); } catch (e2) { } }
     setExportNote('');
     renderAlertIfRows(true);
+    renderAgentState();
   }
 
   window.PerfNetwork = {

@@ -30,6 +30,7 @@ Write-Host "  目标: $stage"
 # ---------- 1. 必需文件校验（缺一个就停，避免产出半成品） ----------
 $required = @(
     'src\PerfCapture.ps1',
+    'src\agent\net-agent.ps1',
     'src\engine\Measure-GamePerf.ps1',
     'ui\index.html',
     'ui\css\tokens.css',

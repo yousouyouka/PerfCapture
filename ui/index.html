@@ -556,7 +556,6 @@
               <span class="dot"></span><span id="netStateText" data-i18n="net.stateOff">未采样</span>
             </span>
           </div>
-          <p class="net-desc" data-i18n="net.desc">只读网卡计数器的实时速率，按接口分列；不装驱动、不需要管理员权限。进页面开始采样，离开自动停止。</p>
         </header>
 
         <div class="net-total">
@@ -683,6 +682,11 @@
             <label class="check nt-dns-check"><input id="chkNetDns" type="checkbox"><span data-i18n="settings.netDns">连接视图显示远程主机名（反向 DNS）</span></label>
           </div>
           <div class="setting-label"><small data-i18n="settings.netDnsHint">反向 DNS 默认关闭；开启后会对连接的远程地址做有限次的域名反查，只在本机使用</small></div>
+          <div class="setting-label nt-bg-row">
+            <label class="check"><input id="chkNetBackground" type="checkbox"><span data-i18n="net.bgToggle">后台累计（关闭本程序也继续统计）</span></label>
+            <small id="netAgentState" class="nt-agent-state" data-i18n="net.bgOff">后台累计未开启 · 关闭程序后不统计</small>
+          </div>
+          <div class="setting-label"><small data-i18n="net.bgHint">开启后由登录计划任务继续累计，不需要管理员；只统计 Windows 运行且已登录的时间，重启后计数器归零但历史不受影响；流量告警仍依赖本程序运行。</small></div>
           <div class="nt-if-block">
             <div class="nt-if-head">
               <span data-i18n="net.alertIfTitle">按接口每日阈值</span>

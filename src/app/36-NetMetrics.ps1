@@ -435,6 +435,8 @@ function Initialize-NetPersistence {
 }
 
 function Add-NetSampleToAccum($sample) {
+    # 只读模式（2.2.15 · F2）：后台代理在写 days.json，宿主只渲染不累加
+    if ($script:NetReadOnly) { return }
     if (-not $sample -or -not $sample.ifs) { return }
     $dayKey = (Get-Date).ToString('yyyy-MM-dd')
     if ($script:NetDayKey -ne $dayKey) {
@@ -858,6 +860,13 @@ function Stop-NetWorker {
 # ---------- 宿主计时器：取队列 → 累计/环形缓冲 → 按需推给界面 ----------
 function Invoke-NetTick {
     if (-not $script:NetQueue) { return }
+    # 写者判定（2.2.15 · F2）：每 5 秒一次；只读时 Update-NetWriterMode 负责每 10 秒重载历史
+    try {
+        if (-not $script:NetAgentLastCheck -or ((Get-Date) - $script:NetAgentLastCheck).TotalSeconds -ge 5) {
+            $script:NetAgentLastCheck = Get-Date
+            if (Get-Command Update-NetWriterMode -ErrorAction SilentlyContinue) { Update-NetWriterMode }
+        }
+    } catch { }
     $wantUi = $script:NetConsumers.ContainsKey('page')
     $got = $false
     try {
@@ -947,9 +956,23 @@ function Set-NetReverseDns([bool]$On) {
 }
 
 function Flush-NetStatsOnExit {
+    # 只读模式（后台代理在写）：不落盘，只释放自己持有的租约
+    if ($script:NetReadOnly) {
+        try {
+            $c = Read-NetClaim
+            if ($c -and $c.writer -eq 'app') { [void](Set-NetClaim 'none' 0 (Get-Date).ToString('o')) }
+        } catch { }
+        Remove-NetTray
+        Stop-NetSampler
+        return
+    }
     try { Flush-NetStats } catch { }
     Remove-NetTray
     Stop-NetSampler
+    # 正常退出也把租约置空：下次启动 / 代理看到的是「无写者」，不必等过期
+    try {
+        if (Get-Command Set-NetClaim -ErrorAction SilentlyContinue) { [void](Set-NetClaim 'none' 0 (Get-Date).ToString('o')) }
+    } catch { }
 }
 
 # ---------- 桥接命令（ui→host） ----------

@@ -48,6 +48,8 @@ function handleMessage(msg) {
       const keepEl = document.getElementById('netKeepDays');
       const kd = Number(s.netKeepDays);
       if (keepEl) keepEl.value = (Number.isFinite(kd) && kd >= 30 && kd <= 3650) ? kd : 400;
+      const bgEl = document.getElementById('chkNetBackground');
+      if (bgEl) bgEl.checked = s.netBackground === true;
       /* 2.2.14 批次 B：合计口径以宿主配置为唯一事实来源；老配置缺键回落 physical */
       const scope = s.netTotalScope === 'all' ? 'all' : 'physical';
       const scopeEl = document.getElementById('netTotalScopeSel');

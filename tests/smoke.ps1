@@ -1047,7 +1047,7 @@ foreach ($nid in 'netKeepDays', 'netAlertIfRows', 'netAlertReset', 'net.alertRes
 $iNet = $idx.IndexOf('js/network.js')
 $iMain = $idx.IndexOf('js/main.js')
 if ($iNet -lt 0 -or $iMain -lt 0 -or $iNet -gt $iMain) { Bad 'network.js 必须在 main.js 之前加载' }
-foreach ($nk in 'nav.network', 'net.title', 'net.desc', 'net.stateOn', 'net.stateOff', 'net.totalRecv', 'net.totalSent', 'net.totals', 'net.kind.wifi', 'net.kind.virtual', 'net.status.Up', 'net.caliber', 'net.alertHint', 'net.today', 'net.month', 'net.histTitle', 'net.histDays', 'net.histMonths', 'net.histEmpty', 'settings.net', 'settings.netAlert', 'settings.netAlertHint', 'settings.netDay', 'settings.netMonth', 'settings.hotkeysHint2', 'net.connTitle', 'net.colProc', 'net.colRemote', 'net.colSvc', 'net.connEmpty', 'settings.netDns', 'settings.netDnsHint', 'net.exportCsv', 'net.exportJson', 'net.exportNoteEmpty', 'net.exportNoteDone', 'net.exportNoteFail', 'net.keepDays', 'net.alertIfTitle', 'net.alertIfHint', 'net.alertIfEmpty', 'net.alertReset', 'net.alertResetNote', 'net.alertResetHint', 'net.colIf', 'net.connIfUnknown', 'settings.webhook', 'settings.webhookHint', 'settings.webhookCapture', 'settings.webhookNet', 'settings.webhookOk', 'settings.webhookFail', 'capture.item.nettraffic', 'report.net.title', 'report.net.unable') {
+foreach ($nk in 'nav.network', 'net.title', 'net.stateOn', 'net.stateOff', 'net.totalRecv', 'net.totalSent', 'net.totals', 'net.kind.wifi', 'net.kind.virtual', 'net.status.Up', 'net.caliber', 'net.alertHint', 'net.today', 'net.month', 'net.histTitle', 'net.histDays', 'net.histMonths', 'net.histEmpty', 'settings.net', 'settings.netAlert', 'settings.netAlertHint', 'settings.netDay', 'settings.netMonth', 'settings.hotkeysHint2', 'net.connTitle', 'net.colProc', 'net.colRemote', 'net.colSvc', 'net.connEmpty', 'settings.netDns', 'settings.netDnsHint', 'net.exportCsv', 'net.exportJson', 'net.exportNoteEmpty', 'net.exportNoteDone', 'net.exportNoteFail', 'net.keepDays', 'net.alertIfTitle', 'net.alertIfHint', 'net.alertIfEmpty', 'net.alertReset', 'net.alertResetNote', 'net.alertResetHint', 'net.colIf', 'net.connIfUnknown', 'settings.webhook', 'settings.webhookHint', 'settings.webhookCapture', 'settings.webhookNet', 'settings.webhookOk', 'settings.webhookFail', 'net.bgToggle', 'net.bgOff', 'net.bgOn', 'net.bgStale', 'net.bgHint', 'capture.item.nettraffic', 'report.net.title', 'report.net.unable') {
     $n2 = ([regex]::Matches($i18nText, [regex]::Escape("'" + $nk + "':"))).Count
     if ($n2 -lt 3) { Bad "i18n 缺 $nk（三语都要有，现仅 $n2 处）" }
 }
@@ -1288,6 +1288,39 @@ if ($mainJsW -notmatch 'testWebhook' -or $mainJsW -notmatch 'chkWebhook') { Bad 
 if ($mainJsW -notmatch "testWebhook[^\r\n]*url") { Bad '测试命令没有携带界面当前 URL（改完未落盘会误发旧地址）' }
 $bridgeJsW = Get-Content (Join-Path $root 'ui\js\bridge.js') -Raw -Encoding UTF8
 if ($bridgeJsW -notmatch "case 'webhook'" -or $bridgeJsW -notmatch 'chkWebhook') { Bad 'bridge.js 没有回填/回执 webhook 状态' }
+
+# 2.2.15 批次 F：存储层抽离 + 后台累计代理
+$entryPsA = Get-Content (Join-Path $root 'src\PerfCapture.ps1') -Raw -Encoding UTF8
+foreach ($need in 'net-store.ps1', '37-NetAgent.ps1') {
+    if ($entryPsA -notmatch [regex]::Escape($need)) { Bad "入口未加载 $need（顺序必须在 36 之前/之后）" }
+}
+$storePs = Get-Content (Join-Path $root 'src\app\net-store.ps1') -Raw -Encoding UTF8
+foreach ($need in 'Import-NetDaysFile', 'Save-NetDaysFile', 'Compress-NetExpiredDays', 'NetDocExtra') {
+    if ($storePs -notmatch [regex]::Escape($need)) { Bad "net-store.ps1 缺 $need" }
+}
+if ($storePs -notmatch 'Move-Item' -or $storePs -notmatch 'Start-Sleep -Milliseconds 200') { Bad 'net-store.ps1 落盘不是原子替换 + 重试' }
+$agentPs = Get-Content (Join-Path $root 'src\agent\net-agent.ps1') -Raw -Encoding UTF8
+foreach ($need in 'Local\PerfCapture-NetAgent', 'agent.stop', 'ClaimWaitSec', 'Compress-NetExpiredDays', 'Get-AgentCounters') {
+    if ($agentPs -notmatch [regex]::Escape($need)) { Bad "net-agent.ps1 缺 $need" }
+}
+$agentHostPs = Get-Content (Join-Path $root 'src\app\37-NetAgent.ps1') -Raw -Encoding UTF8
+foreach ($need in 'PerfCapture-NetAgent', 'RunLevel Limited', 'Enter-NetReadOnly', 'Exit-NetReadOnly', 'Update-NetWriterMode', 'Sync-NetBackground', 'Test-NetClaimAvailable') {
+    if ($agentHostPs -notmatch [regex]::Escape($need)) { Bad "37-NetAgent.ps1 缺 $need" }
+}
+if ($agentHostPs -match 'RunLevel Highest') { Bad '后台累计代理不得使用最高权限（与自启任务混淆）' }
+if ($agentHostPs -match 'HKCU.*Run') { Bad '后台累计不得退回 Run 登录项（会闪窗且不隐藏）' }
+$setPsBg = Get-Content (Join-Path $root 'src\app\20-Settings.ps1') -Raw -Encoding UTF8
+if ($setPsBg -notmatch 'netBackground\s*=\s*\$false') { Bad '配置默认值缺 netBackground = $false' }
+if ($setPsBg -notmatch [regex]::Escape("'netBackground'")) { Bad '20-Settings.ps1 缺 netBackground 校验/载入' }
+if ($capPs -notmatch [regex]::Escape("'netBackground'")) { Bad 'saveSettings 白名单缺 netBackground（改了不落盘）' }
+if ((Get-Content (Join-Path $root 'src\app\90-Main.ps1') -Raw -Encoding UTF8) -notmatch 'Sync-NetBackground') { Bad '启动时没有校正后台累计任务' }
+if ((Get-Content (Join-Path $root 'src\app\36-NetMetrics.ps1') -Raw -Encoding UTF8) -notmatch 'NetReadOnly') { Bad '36-NetMetrics.ps1 没有只读模式保护' }
+if ($idx -notmatch 'chkNetBackground' -or $idx -notmatch 'netAgentState') { Bad '网络设置缺后台累计开关/状态行' }
+if ($idx -match 'net\.desc') { Bad '页头说明（net.desc）应已删除（与实现不符）' }
+$setupCore = Get-Content (Join-Path $root 'build\setup-core.cs') -Raw -Encoding UTF8
+if ($setupCore -notmatch 'PerfCapture-NetAgent') { Bad '卸载流程没有清理后台累计任务' }
+$packPs = Get-Content (Join-Path $root 'build\pack.ps1') -Raw -Encoding UTF8
+if ($packPs -notmatch [regex]::Escape('src\agent\net-agent.ps1')) { Bad '打包必需文件缺 net-agent.ps1' }
 if ($setPsDef -notmatch 'CurrentVersion\\Run') { Bad '开机自启兜底缺 HKCU Run 写入' }
 if ($setPsDef -notmatch '--autostart') { Bad '开机自启命令行缺 --autostart' }
 if ($setPsDef -notmatch 'Register-ScheduledTask') { Bad '开机自启必须用计划任务（Run 只能普通权限，登录会被 UAC 拦住）' }

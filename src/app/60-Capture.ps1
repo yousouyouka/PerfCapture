@@ -121,12 +121,16 @@ function Handle-UiMessage($msg) {
                 if ($msg.settings) {
                     # 2.2.1 修正：netAlert / netReverseDns / hotkeys 之前漏在循环里，用户改了不落盘
                     foreach ($k in 'theme', 'language', 'seconds', 'minimize', 'sound', 'skip', 'preset', 'customBase', 'warmup',
-                                   'netAlertDayMB', 'netAlertMonthMB', 'netAlertIfMB', 'netKeepDays', 'netReverseDns', 'netTotalScope', 'webhook', 'hotkeys',
+                                   'netAlertDayMB', 'netAlertMonthMB', 'netAlertIfMB', 'netKeepDays', 'netBackground', 'netReverseDns', 'netTotalScope', 'webhook', 'hotkeys',
                                    'closeToTray', 'autoStart') {
                         Set-ConfigValue $k $msg.settings.$k
                     }
                     Save-Config
                     Set-TitleBarDark ($script:Cfg.theme -eq 'dark')
+                    # 网络类设置改动后立刻刷新汇总（区间 / 筛选 / 后台开关都以宿主为准）
+                    if (Get-Command Send-NetTotals -ErrorAction SilentlyContinue) {
+                        if ($script:NetConsumers.ContainsKey('page')) { Send-NetTotals }
+                    }
                 }
             }
             'openReports' { Show-ReportsFolder }

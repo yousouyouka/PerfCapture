@@ -20,6 +20,8 @@ function New-DefaultConfig {
         netAlertIfMB = @{}
         # 历史保留天数（2.2.9）：30–3650，默认 400；改小立即裁剪
         netKeepDays = 400
+        # 后台累计（2.2.15）：默认关闭；开启后由登录计划任务继续累计，关掉程序也不中断
+        netBackground = $false
         # 总量口径（2.2.14 批次 B）：physical = 只算物理网卡（默认）；all = 含 VPN / 虚拟网卡。
         # 只影响 L1 合计数字（实时合计 / 今日 / 本月 / 历史 / 托盘），不折算、不去重。
         netTotalScope = 'physical'
@@ -136,6 +138,12 @@ function Set-ConfigValue {
                 $h[$nm] = $n
             }
             $script:Cfg.netAlertIfMB = $h
+        }
+        'netBackground' {
+            # 后台累计开关（2.2.15 · F2）：只接受布尔；注册/启动失败时 Set-NetBackground 会把配置回滚为 false
+            if ($Value -isnot [bool]) { return }
+            $script:Cfg.netBackground = $Value
+            if (Get-Command Set-NetBackground -ErrorAction SilentlyContinue) { Set-NetBackground $Value }
         }
         'netReverseDns' { if ($Value -is [bool]) { $script:Cfg.netReverseDns = $Value; if (Get-Command Set-NetReverseDns -ErrorAction SilentlyContinue) { Set-NetReverseDns $Value } } }
         'netTotalScope' {
@@ -307,7 +315,7 @@ if (Test-Path $script:CfgPath) {
         # 以前只写不读，重启后又被默认值覆盖（用户选的档位与预热时长静默丢失）。
         foreach ($k in 'theme', 'language', 'seconds', 'minimize', 'sound', 'skip',
                        'preset', 'customBase', 'warmup', 'lastPid', 'windowW', 'windowH',
-                       'netAlertDayMB', 'netAlertMonthMB', 'netAlertIfMB', 'netKeepDays', 'netReverseDns', 'netTotalScope', 'webhook',
+                       'netAlertDayMB', 'netAlertMonthMB', 'netAlertIfMB', 'netKeepDays', 'netBackground', 'netReverseDns', 'netTotalScope', 'webhook',
                        'closeToTray', 'autoStart') {
             if ($null -ne $j.$k) { Set-ConfigValue $k $j.$k }
         }

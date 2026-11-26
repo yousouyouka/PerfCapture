@@ -556,6 +556,17 @@ namespace PerfCaptureSetup
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), Program.AppName + ".lnk"));
             Registry.DeleteKey();
 
+            // 2.2.15：后台累计计划任务随卸载清理；任务不存在时 schtasks 返回非 0，忽略即可。
+            try
+            {
+                ProcessStartInfo st = new ProcessStartInfo("schtasks.exe", "/Delete /TN \"PerfCapture-NetAgent\" /F");
+                st.CreateNoWindow = true;
+                st.UseShellExecute = false;
+                st.WindowStyle = ProcessWindowStyle.Hidden;
+                using (Process p = Process.Start(st)) { p.WaitForExit(3000); }
+            }
+            catch { }
+
             if (full.Length > 0)
             {
                 // 自己删自己：当前 exe 锁着自己的目录，所以交给 cmd 等几秒再删。

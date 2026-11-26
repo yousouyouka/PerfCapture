@@ -1,0 +1,53 @@
+{
+    "schema":  1,
+    "app":  "PerfCapture",
+    "channel":  "stable",
+    "version":  "2.2.15",
+    "date":  "2026-11-26",
+    "serial":  119,
+    "notes":  {
+                  "zh":  "发布 2.2.15",
+                  "en":  "See the release notes in the app (What\u0027s new).",
+                  "ja":  "アプリ内の更新情報をご覧ください。"
+              },
+    "assets":  [
+                   {
+                       "kind":  "setup",
+                       "name":  "PerfCapture-Setup-2.2.15.exe",
+                       "size":  12455424,
+                       "sha256":  "7025e0ee97bfa037a4902ac0483fff813488fe26375ef89f67dad3eb55dcab6f",
+                       "urls":  [
+                                    "https://raw.githubusercontent.com/yousouyouka/PerfCapture/updates/bin/PerfCapture-Setup-2.2.15.exe",
+                                    "https://ghproxy.net/https://github.com/yousouyouka/PerfCapture/releases/download/v2.2.15/PerfCapture-Setup-2.2.15.exe",
+                                    "https://github.com/yousouyouka/PerfCapture/releases/download/v2.2.15/PerfCapture-Setup-2.2.15.exe"
+                                ]
+                   },
+                   {
+                       "kind":  "wrapper",
+                       "name":  "PerfCapture-Update-2.2.15.zip",
+                       "size":  12431954,
+                       "sha256":  "73072c026c8bd9a92b3952c5e12ea6f23f55e68835693b4e5fda8b34e42fac75",
+                       "urls":  [
+                                    "https://cdn.jsdelivr.net/gh/yousouyouka/PerfCapture@updates/bin/PerfCapture-Update-2.2.15.zip",
+                                    "https://raw.githubusercontent.com/yousouyouka/PerfCapture/updates/bin/PerfCapture-Update-2.2.15.zip",
+                                    "https://ghproxy.net/https://github.com/yousouyouka/PerfCapture/releases/download/v2.2.15/PerfCapture-Update-2.2.15.zip",
+                                    "https://github.com/yousouyouka/PerfCapture/releases/download/v2.2.15/PerfCapture-Update-2.2.15.zip"
+                                ],
+                       "innerName":  "PerfCapture-Setup-2.2.15.exe",
+                       "innerSize":  12455424,
+                       "innerSha256":  "7025e0ee97bfa037a4902ac0483fff813488fe26375ef89f67dad3eb55dcab6f"
+                   },
+                   {
+                       "kind":  "zip",
+                       "name":  "PerfCapture-2.2.15.zip",
+                       "size":  12300312,
+                       "sha256":  "b3a5918bee413be532ec35333c32c661ec83f6d45f5c39c294064ef831bb5764",
+                       "urls":  [
+                                    "https://cdn.jsdelivr.net/gh/yousouyouka/PerfCapture@updates/bin/PerfCapture-2.2.15.zip",
+                                    "https://raw.githubusercontent.com/yousouyouka/PerfCapture/updates/bin/PerfCapture-2.2.15.zip",
+                                    "https://ghproxy.net/https://github.com/yousouyouka/PerfCapture/releases/download/v2.2.15/PerfCapture-2.2.15.zip",
+                                    "https://github.com/yousouyouka/PerfCapture/releases/download/v2.2.15/PerfCapture-2.2.15.zip"
+                                ]
+                   }
+               ]
+}

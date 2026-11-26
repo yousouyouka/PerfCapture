@@ -19,6 +19,15 @@ window.PerfUpdateAreas = ['capture', 'realtime', 'network', 'other'];
 
 window.PerfUpdates = [
   {
+    date: '2026-11-26', version: '2.2.15',
+    title: '后台累计、自定义区间、接口筛选',
+    items: [
+      ['feature', '网络设置新增「后台累计」：开启后由登录任务继续统计，关闭程序也不中断；单写者租约保证不会重复计。', 'network'],
+      ['feature', '合计区「本月」改为「区间」：点「选择区间」用月历选起止（最长 365 天），没有明细的日期如实标「部分数据」。', 'network'],
+      ['feature', '新增按接口筛选：只看某块 Wi-Fi / 以太网，今日、区间与两张历史图一起联动。', 'network']
+    ]
+  },
+  {
     date: '2026-11-25', version: '2.2.14',
     title: '网络板块六项补齐',
     items: [

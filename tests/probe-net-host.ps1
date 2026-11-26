@@ -20,9 +20,10 @@ $script:UiPushed = New-Object System.Collections.ArrayList
 function Send-ToUi($payload) { [void]$script:UiPushed.Add($payload) }
 $script:Cfg = @{ netAlertDayMB = 0; netAlertMonthMB = 0; netAlertIfMB = @{}; netKeepDays = 400 }
 
-# ---- dot-source 被测模块 ----
+# ---- dot-source 被测模块（2.2.15：存储层先行，36 只留兼容壳） ----
+. (Join-Path $root 'src\app\net-store.ps1')
 . (Join-Path $root 'src\app\36-NetMetrics.ps1')
-Ok '36-NetMetrics.ps1 dot-source 成功'
+Ok 'net-store.ps1 + 36-NetMetrics.ps1 dot-source 成功'
 
 # ---- 1. 持久化初始化（空历史） ----
 Initialize-NetPersistence

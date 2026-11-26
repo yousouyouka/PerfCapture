@@ -20,7 +20,6 @@
 $script:NetIntervalMs = 1000
 $script:NetRingSize = 120        # 1 Hz × 120 点 ≈ 2 分钟窗口
 $script:NetFlushSec = 60
-$script:NetKeepDays = 400       # 默认保留天数；实际以配置 netKeepDays 为准（见 Get-NetKeepDays）
 $script:NetSamples = New-Object System.Collections.ArrayList
 $script:NetWorker = $null
 $script:NetQueue = $null
@@ -242,15 +241,12 @@ while ($true) {
 }
 '@
 
-# ---------- 持久化存储 ----------
-$script:NetTrafficDir = $null
-$script:NetDaysPath = $null
-$script:NetDays = @{}            # 'yyyy-MM-dd' -> ifIndex -> @{ r; s }（已落盘部分）
-$script:NetMonths = @{}          # 'yyyy-MM' -> ifIndex -> @{ r; s }（2.2.14 批次 D：过期日明细折成的月汇总）
+# ---------- 持久化存储（2.2.15 · F1：读/折/写已抽到 net-store.ps1，宿主与代理共用） ----------
+# NetTrafficDir / NetDaysPath / NetDays / NetMonths / NetMeta / NetKeepDays 的声明只在 net-store.ps1，
+# 这里不能再写 `= @{}`，否则会把刚载入的数据清空。
 $script:NetDayAcc = @{}          # 今天未落盘的增量：ifIndex -> @{ r; s }
 $script:NetDayKey = ''           # 正在累加的日期
 $script:NetLastTotals = @{}      # ifIndex -> @{ r; s } 上一次计数器快照（求增量用）
-$script:NetMeta = @{}            # ifIndex -> @{ name; kind }（最近一次见到的分类）
 $script:NetLastFlush = $null
 $script:NetUiRates = $null       # @{ recv; sent; at } 物理接口合计速率快照（浮窗 / 托盘用）
 $script:NetTray = $null          # 托盘图标（tooltip 显示网速，balloon 弹告警）
@@ -261,18 +257,8 @@ $script:NetAlertStatePath = $null  # 告警状态文件：重启后不重复轰�
 $script:NetIpOwner = @{}         # 本地 IP -> @{ idx; name }（连接级接口归因，2.2.10）
 $script:NetIpOwnerAt = $null     # 上面这张表的刷新时间（10 秒节流）
 
-function Convert-NetDayNode($node) {
-    $h = @{}
-    if ($null -eq $node) { return $h }
-    foreach ($p in $node.PSObject.Properties) {
-        try { $idx = [int]$p.Name } catch { continue }
-        $r = 0.0; $s = 0.0
-        try { $r = [double]$p.Value.r } catch { }
-        try { $s = [double]$p.Value.s } catch { }
-        $h[$idx] = @{ r = $r; s = $s }
-    }
-    return $h
-}
+# Convert-NetDayNode / Compress-NetExpiredDays 实体在 net-store.ps1（2.2.15 · F1），这里直接调用。
+
 
 # 保留天数（2.2.9 · 批次 C）：配置 netKeepDays 是唯一来源；缺键 / 越界一律回落 400。
 function Get-NetKeepDays {
@@ -300,30 +286,7 @@ function Set-NetTotalScope([string]$Scope) {
 }
 
 # 改小保留天数时立即裁剪并回写，不等下次启动（否则旧数据会继续留在盘上）。
-# 过期日明细先折进月汇总再删除（2.2.14 · 批次 D）：
-# 保留期只约束「日明细」粒度；月汇总体量恒定（每月每接口一行），一直留着供近 12 月图表用。
-# 折叠是纯加法，重试安全：同一天不会被折两次（折完即从 NetDays 移除）。
-function Compress-NetExpiredDays {
-    param([int]$Days = 0)
-    $keep = if ($Days -ge 30 -and $Days -le 3650) { $Days } else { Get-NetKeepDays }
-    $cutoff = (Get-Date).AddDays(-$keep).ToString('yyyy-MM-dd')
-    $folded = 0
-    foreach ($k in @($script:NetDays.Keys)) {
-        if ($k -ge $cutoff -or $k.Length -lt 7) { continue }
-        $monthKey = $k.Substring(0, 7)
-        if (-not $script:NetMonths.ContainsKey($monthKey)) { $script:NetMonths[$monthKey] = @{} }
-        $mNode = $script:NetMonths[$monthKey]
-        foreach ($idx in $script:NetDays[$k].Keys) {
-            if (-not $mNode.ContainsKey($idx)) { $mNode[$idx] = @{ r = 0.0; s = 0.0 } }
-            $mNode[$idx].r += [double]$script:NetDays[$k][$idx].r
-            $mNode[$idx].s += [double]$script:NetDays[$k][$idx].s
-        }
-        [void]$script:NetDays.Remove($k)
-        $folded++
-    }
-    return $folded
-}
-
+# 折叠实体在 net-store.ps1（2.2.15 · F1），这里只负责读配置与触发落盘。
 function Set-NetRetention([int]$Days) {
     if ($Days -lt 30 -or $Days -gt 3650) { return }
     $script:NetKeepDays = $Days
@@ -444,36 +407,9 @@ function Initialize-NetPersistence {
             New-Item -ItemType Directory -Path $script:NetTrafficDir -Force | Out-Null
         }
     } catch { }
-    try {
-        if (Test-Path -LiteralPath $script:NetDaysPath) {
-            $doc = Get-Content -LiteralPath $script:NetDaysPath -Raw -Encoding UTF8 | ConvertFrom-Json
-            foreach ($p in $doc.PSObject.Properties) {
-                if ($p.Name -eq '__months') {
-                    # 2.2.14 批次 D：月汇总与日节点同构，坏项由 Convert-NetDayNode 跳过
-                    foreach ($mp in $p.Value.PSObject.Properties) {
-                        $script:NetMonths[$mp.Name] = Convert-NetDayNode $mp.Value
-                    }
-                    continue
-                }
-                if ($p.Name -eq '__meta') {
-                    foreach ($mp in $p.Value.PSObject.Properties) {
-                        try {
-                            $script:NetMeta[[int]$mp.Name] = @{
-                                name = [string]$mp.Value.name
-                                kind = [string]$mp.Value.kind
-                            }
-                        } catch { }
-                    }
-                    continue
-                }
-                $script:NetDays[$p.Name] = Convert-NetDayNode $p.Value
-            }
-        }
-    } catch {
-        # 坏文件不阻塞启动：当作空历史，落盘时会被新数据整体替换
-        Write-AppLog ('网络历史读取失败，按空历史处理: ' + $_.Exception.Message) 'WARN'
-        $script:NetDays = @{}
-    }
+    # 读盘统一走 net-store.ps1（2.2.15 · F1）：宿主与后台代理共用同一套解析，
+    # 坏文件返回 $false 并按空历史继续，绝不阻塞启动。
+    try { [void](Import-NetDaysFile) } catch { Write-AppLog ('网络历史读取失败，按空历史处理: ' + $_.Exception.Message) 'WARN' }
     $script:NetDayKey = (Get-Date).ToString('yyyy-MM-dd')
     # 告警状态（2.2.9）：坏文件当没提醒过——宁可多提醒一次，也不要永远不提醒
     try {
@@ -547,41 +483,9 @@ function Merge-NetAccIntoDays {
     $script:NetDayAcc = @{}
 }
 
+# 兼容壳：实体在 net-store.ps1（2.2.15 · F1）。旧调用点保持不动，避免一次性改爆。
 function Save-NetDays {
-    if (-not $script:NetDaysPath) { return }
-    try {
-        $doc = [ordered]@{}
-        $metaOut = [ordered]@{}
-        foreach ($idx in $script:NetMeta.Keys) {
-            $metaOut[[string]$idx] = @{ name = $script:NetMeta[$idx].name; kind = $script:NetMeta[$idx].kind }
-        }
-        $doc['__meta'] = $metaOut
-        $monthsOut = [ordered]@{}
-        foreach ($mk in ($script:NetMonths.Keys | Sort-Object)) {
-            $mNode = [ordered]@{}
-            foreach ($idx in $script:NetMonths[$mk].Keys) {
-                $mNode[[string]$idx] = @{
-                    r = [math]::Round([double]$script:NetMonths[$mk][$idx].r, 0)
-                    s = [math]::Round([double]$script:NetMonths[$mk][$idx].s, 0)
-                }
-            }
-            $monthsOut[$mk] = $mNode
-        }
-        $doc['__months'] = $monthsOut
-        foreach ($k in ($script:NetDays.Keys | Sort-Object)) {
-            $node = [ordered]@{}
-            foreach ($idx in $script:NetDays[$k].Keys) {
-                $node[[string]$idx] = @{ r = [math]::Round([double]$script:NetDays[$k][$idx].r, 0); s = [math]::Round([double]$script:NetDays[$k][$idx].s, 0) }
-            }
-            $doc[$k] = $node
-        }
-        $json = $doc | ConvertTo-Json -Depth 6 -Compress
-        $tmp = $script:NetDaysPath + '.tmp'
-        [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding($false)))
-        Move-Item -LiteralPath $tmp -Destination $script:NetDaysPath -Force
-    } catch {
-        Write-AppLog ('网络历史落盘失败: ' + $_.Exception.Message) 'WARN'
-    }
+    return (Save-NetDaysFile)
 }
 
 function Flush-NetStats {

@@ -18,6 +18,24 @@ $script:NetMeta = @{}            # ifIndex -> @{ name; kind }
 $script:NetKeepDays = 400        # 日明细保留天数（配置 netKeepDays 的缓存值）
 $script:NetDocExtra = [ordered]@{}   # 未知顶层字段，原样保留
 
+# 租约/心跳阈值（2.2.17 · P2 提为常量）：宿主与代理共用同一套判定，防止两边语义漂移。
+$script:NetClaimFreshSec = 120   # 租约心跳超过该秒数视为过期
+$script:NetAgentStaleSec = 180   # 代理心跳超过该秒数视为失联（宿主接管）
+$script:NetLeaseRetrySec = 60    # 代理等待宿主交棒的重试间隔
+
+# 接口分类（宿主 36-NetMetrics 的 Get-NetKind 与代理共用这一份实体，2.2.17 · P2 合并）
+function Get-NetAdapterKindShared($m) {
+    if ($null -eq $m) { return 'other' }
+    try { if ($m.Virtual) { return 'virtual' } } catch { }
+    $mt = ''; $d = ''
+    try { $mt = [string]$m.MediaType } catch { }
+    try { $d = [string]$m.InterfaceDescription } catch { }
+    if ($mt -match '802\.11' -or $d -match 'wi-?fi|wireless|802\.11') { return 'wifi' }
+    if ($d -match 'bluetooth') { return 'bluetooth' }
+    if ($mt -match '802\.3' -or $d -match 'ethernet|realtek|gigabit|2\.5g|10g') { return 'ethernet' }
+    return 'other'
+}
+
 function Convert-NetDayNode($node) {
     $h = @{}
     if ($null -eq $node) { return $h }
@@ -55,23 +73,29 @@ function Compress-NetExpiredDays {
     return $folded
 }
 
-# 读盘：先清空三张表，再按内容重建。坏文件按空历史处理（返回 $false），绝不阻塞启动。
-# 兼容 `__meta` / `__months`，其余日期键进 NetDays，非日期键进 NetDocExtra。
+# 读盘（2.2.17 · P1 抗损）：先解析到临时表，全部成功才交换进正式表；
+# 解析失败把坏文件改名留档（days.bad-<时间戳>.json）并按空历史返回 $false——
+# 绝不直接清空三张表，否则下一次落盘会用空数据覆盖掉整个历史。
 function Import-NetDaysFile {
     param([string]$Path = '')
     $p = if ($Path) { $Path } else { $script:NetDaysPath }
-    $script:NetDays = @{}
-    $script:NetMonths = @{}
-    $script:NetMeta = @{}
-    $script:NetDocExtra = [ordered]@{}
-    if (-not $p -or -not (Test-Path -LiteralPath $p)) { return $false }
+    $tmpDays = @{}
+    $tmpMonths = @{}
+    $tmpMeta = @{}
+    $tmpExtra = [ordered]@{}
+    if (-not $p -or -not (Test-Path -LiteralPath $p)) {
+        $script:NetDays = @{}; $script:NetMonths = @{}; $script:NetMeta = @{}
+        $script:NetDocExtra = [ordered]@{}
+        return $false
+    }
+    $parsed = $false
     try {
         $doc = Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json
         foreach ($prop in $doc.PSObject.Properties) {
             if ($prop.Name -eq '__meta') {
                 foreach ($mp in $prop.Value.PSObject.Properties) {
                     try {
-                        $script:NetMeta[[int]$mp.Name] = @{
+                        $tmpMeta[[int]$mp.Name] = @{
                             name = [string]$mp.Value.name
                             kind = [string]$mp.Value.kind
                         }
@@ -81,23 +105,40 @@ function Import-NetDaysFile {
             }
             if ($prop.Name -eq '__months') {
                 foreach ($mp in $prop.Value.PSObject.Properties) {
-                    if ($mp.Name -match '^\d{4}-\d{2}$') { $script:NetMonths[$mp.Name] = Convert-NetDayNode $mp.Value }
+                    if ($mp.Name -match '^\d{4}-\d{2}$') { $tmpMonths[$mp.Name] = Convert-NetDayNode $mp.Value }
                 }
                 continue
             }
             if ($prop.Name -match '^\d{4}-\d{2}-\d{2}$') {
-                $script:NetDays[$prop.Name] = Convert-NetDayNode $prop.Value
+                $tmpDays[$prop.Name] = Convert-NetDayNode $prop.Value
                 continue
             }
-            $script:NetDocExtra[$prop.Name] = $prop.Value
+            $tmpExtra[$prop.Name] = $prop.Value
         }
-        return $true
+        $parsed = $true
     } catch {
         if (Get-Command Write-AppLog -ErrorAction SilentlyContinue) {
-            Write-AppLog ('网络历史读取失败，按空历史处理: ' + $_.Exception.Message) 'WARN'
+            Write-AppLog ('网络历史读取失败: ' + $_.Exception.Message) 'WARN'
         }
+    }
+    if (-not $parsed) {
+        # 坏文件留档（同名 .bad 已存在时按时间戳区分），原位置清空交给下次落盘重建
+        try {
+            $bad = $p + '.bad-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.json'
+            Move-Item -LiteralPath $p -Destination $bad -Force
+            if (Get-Command Write-AppLog -ErrorAction SilentlyContinue) {
+                Write-AppLog ('坏文件已留档: ' + $bad) 'WARN'
+            }
+        } catch { }
+        $script:NetDays = @{}; $script:NetMonths = @{}; $script:NetMeta = @{}
+        $script:NetDocExtra = [ordered]@{}
         return $false
     }
+    $script:NetDays = $tmpDays
+    $script:NetMonths = $tmpMonths
+    $script:NetMeta = $tmpMeta
+    $script:NetDocExtra = $tmpExtra
+    return $true
 }
 
 # 原子落盘：写临时文件再替换；失败重试 5×200ms，仍失败返回 $false（原文件保持不动）。

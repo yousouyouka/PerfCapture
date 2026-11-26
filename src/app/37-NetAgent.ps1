@@ -49,7 +49,7 @@ function Read-NetClaim {
             since     = [string]$j.since
             heartbeat = [string]$j.heartbeat
             ageSec    = [math]::Max(0, $age)
-            fresh     = ($age -le 120)
+            fresh     = ($age -le $script:NetClaimFreshSec)
         }
     } catch { return $null }
 }
@@ -74,11 +74,13 @@ function Set-NetClaim([string]$Writer, [int]$ClaimPid, [string]$Since) {
     }
 }
 
-# 自己是持有者，或租约已过期（>120 秒）时可用
+# 自己持有，或 writer 为空/none，或租约已过期（> NetClaimFreshSec 秒）时可用。
+# 语义与代理侧 Read-Claim 对齐（2.2.17 · P2）：writer='none' 表示「无写者」，是可用而非占用。
 function Test-NetClaimAvailable([string]$Self) {
     $c = Read-NetClaim
     if (-not $c) { return $true }
     if ($c.writer -eq $Self) { return $true }
+    if ($c.writer -eq '' -or $c.writer -eq 'none') { return $true }
     return (-not $c.fresh)
 }
 
@@ -87,24 +89,29 @@ function Get-NetAgentStatus {
     $enabled = $false
     try { $enabled = [bool]$script:Cfg.netBackground } catch { }
     $path = Get-NetTrafficFile 'agent.json'
-    $age = -1; $agentPid = 0; $err = ''
+    $age = -1; $agentPid = 0; $err = ''; $state = ''
     try {
         if (Test-Path -LiteralPath $path) {
             $j = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
             $agentPid = [int]$j.pid
             $err = [string]$j.error
+            try { $state = [string]$j.state } catch { }
             if ($j.heartbeat) {
                 try { $age = [int]((Get-Date) - [datetime]$j.heartbeat).TotalSeconds } catch { }
             }
         }
     } catch { }
-    $hb = ($age -ge 0 -and $age -le 120)
+    # 心跳在 stale 阈值内且进程确实存活才算运行中：代理正常退出 / 被杀后，
+    # agent.json 的心跳还会在阈值内残留一段时间，不能拿旧值冒充「运行中」（2.2.17 · P2）
+    $procAlive = ($agentPid -gt 0 -and (Get-Process -Id $agentPid -ErrorAction SilentlyContinue))
+    $hb = ($age -ge 0 -and $age -le $script:NetAgentStaleSec -and $procAlive)
     return @{
         enabled     = $enabled
         running     = $hb
-        ageSec      = [math]::Max(0, $age)
+        ageSec      = $age
         pid         = $agentPid
         error       = $err
+        agentState  = $state
         heartbeatOk = $hb
     }
 }
@@ -185,7 +192,9 @@ function Stop-NetAgent {
 # ---------- 只读模式 ----------
 function Enter-NetReadOnly {
     if ($script:NetReadOnly) { return }
-    try { Flush-NetStats } catch { }
+    # 只在还有未落盘增量时才 flush：Set-NetBackground 已在交棒前 flush 过，
+    # 这里若再无条件落盘，会在代理已接管租约后抢写 days.json（2.2.17 · P0 时序）
+    if ($script:NetDayAcc.Count -gt 0) { try { Flush-NetStats } catch { } }
     $script:NetReadOnly = $true
     $script:NetDayAcc = @{}
     $script:NetLastTotals = @{}
@@ -210,11 +219,32 @@ function Update-NetWriterMode {
     try { $enabled = [bool]$script:Cfg.netBackground } catch { }
     if (-not $enabled) {
         if ($script:NetReadOnly) { Exit-NetReadOnly }
+        # 配置已关但代理仍在（回滚残留 / 崩溃残留）：强制清理，绝不与宿主双写（2.2.17 · P0）
+        $st = Get-NetAgentStatus
+        $claim = Read-NetClaim
+        $alive = ($st -and [int]$st.pid -gt 0 -and (Get-Process -Id ([int]$st.pid) -ErrorAction SilentlyContinue))
+        if ($alive) {
+            Write-AppLog '后台累计已关闭但代理进程仍在，强制停止残留代理' 'WARN'
+            try { Stop-NetAgent } catch { }
+            Unregister-NetAgentTask
+        }
+        if ($claim -and [string]$claim.writer -eq 'agent') {
+            # 代理租约（无论新鲜与否）一律收回：宿主是唯一写者
+            [void](Set-NetClaim 'app' $PID (Get-Date).ToString('o'))
+        }
         return
     }
     $st = Get-NetAgentStatus
     if (-not $script:NetReadOnly) {
         if ($st.heartbeatOk) { Enter-NetReadOnly }
+        elseif ([int]$st.ageSec -ge 0) {
+            # 宿主是实际写者，但租约可能还挂在已退出的代理名下（崩溃残留）：
+            # 立即收回，不留「租约写着 agent、实际是宿主在写」的空窗（2.2.17 · P0）
+            $c = Read-NetClaim
+            if ($c -and [string]$c.writer -eq 'agent') {
+                [void](Set-NetClaim 'app' $PID (Get-Date).ToString('o'))
+            }
+        }
         return
     }
     if (-not $st.heartbeatOk) {
@@ -230,6 +260,11 @@ function Update-NetWriterMode {
     if (-not $script:NetReadOnlyReloadAt -or ((Get-Date) - $script:NetReadOnlyReloadAt).TotalSeconds -ge 10) {
         $script:NetReadOnlyReloadAt = Get-Date
         try { [void](Import-NetDaysFile) } catch { }
+        # 告警恢复（2.2.17 · P1）：只读模式下落盘分支永不触发，阈值检查挂在每次重载后，
+        # 否则「后台累计开启 = 今日/月/按接口三种告警全部静默失效」。
+        if (Get-Command Invoke-NetAlertCheck -ErrorAction SilentlyContinue) {
+            try { Invoke-NetAlertCheck } catch { }
+        }
         if ($script:NetConsumers.ContainsKey('page')) { Send-NetTotals }
     }
 }
@@ -259,6 +294,8 @@ function Set-NetBackground([bool]$Enabled) {
     try {
         if (Get-Command Flush-NetStats -ErrorAction SilentlyContinue) { Flush-NetStats }
         $script:NetLastTotals = @{}
+        # 开启前先交棒：租约置 none，让代理启动后能立即接管，不必等宿主租约过期（2.2.17 · P0）
+        [void](Set-NetClaim 'none' 0 (Get-Date).ToString('o'))
         Register-NetAgentTask
         Start-NetAgent
         if (-not (Wait-NetAgentHeartbeat 5)) { throw '后台代理 5 秒内没有心跳' }
@@ -268,6 +305,8 @@ function Set-NetBackground([bool]$Enabled) {
         Write-AppLog ('后台累计开启失败，已回滚: ' + $_.Exception.Message) 'WARN'
         try { Stop-NetAgent } catch { }
         Unregister-NetAgentTask
+        # 交棒出去的租约必须收回，否则代理退了之后 120 秒内没人认领（2.2.17 · P0）
+        [void](Set-NetClaim 'app' $PID (Get-Date).ToString('o'))
         $script:NetReadOnly = $false
         try { $script:Cfg.netBackground = $false } catch { }
         $script:NetDayAcc = @{}
@@ -284,7 +323,12 @@ function Sync-NetBackground {
     if (-not $enabled) {
         Unregister-NetAgentTask
         $script:NetReadOnly = $false
-        [void](Set-NetClaim 'app' $PID (Get-Date).ToString('o'))
+        # 只在租约可用（无写者 / 已过期）时认领；有新鲜代理租约时不抢，
+        # 交给 Update-NetWriterMode 的关闭分支按「配置为准」清理（2.2.17 · P0）
+        if (Test-NetClaimAvailable 'app') {
+            [void](Set-NetClaim 'app' $PID (Get-Date).ToString('o'))
+        }
+        Update-NetWriterMode
         return
     }
     if (-not (Test-NetAgentTaskCurrent)) {
@@ -292,6 +336,11 @@ function Sync-NetBackground {
     }
     $st = Get-NetAgentStatus
     if (-not $st.heartbeatOk) {
+        # 代理没在跑：宿主先交棒（租约置 none）再拉起，让代理启动后立即接管，
+        # 否则代理等宿主租约过期、宿主转只读等代理心跳，两边互相等（2.2.17 · P0）
+        if (Test-NetClaimAvailable 'app') {
+            [void](Set-NetClaim 'none' 0 (Get-Date).ToString('o'))
+        }
         try { Start-NetAgent } catch { Write-AppLog ('后台累计任务启动失败: ' + $_.Exception.Message) 'WARN' }
     }
     Update-NetWriterMode

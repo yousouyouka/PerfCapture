@@ -236,7 +236,6 @@
       tv.textContent = fmtTotal(tSum);
       tv.title = (t.today ? '↓ ' + fmtTotal(t.today.recv) + ' · ↑ ' + fmtTotal(t.today.sent) : '');
     }
-    renderRange();
     renderBars($('netBarsDays'), t.days, true);
     renderBars($('netBarsMonths'), t.months, false);
     state.agent = t.agent || null;
@@ -249,10 +248,16 @@
     if (he) he.hidden = any;
   }
 
-  /* 后台累计状态行（2.2.15 · F2）：未开启 / 运行中（心跳秒数）/ 已开启但代理失联 */  function renderAgentState() {
+  /* 后台累计状态行（2.2.15 · F2）：未开启 / 运行中（心跳秒数）/ 已开启但代理失联。
+     2.2.17：复选框跟随宿主回报的 enabled（回滚后界面必须如实回落）；
+     ageSec 为 -1 表示从未有过心跳文件，显示「未运行」而不是「0 秒前」。 */
+  function renderAgentState() {
     const node = $('netAgentState');
     if (!node) return;
     const a = state.agent;
+    /* 回滚同步：宿主配置才是事实来源，勾选状态必须跟随（2.2.17 · P0 修复 ⑦） */
+    const bgEl = document.getElementById('chkNetBackground');
+    if (bgEl && a && a.enabled != null) bgEl.checked = a.enabled === true;
     let cls = 'nt-agent-state';
     let text = '';
     if (!a || a.enabled !== true) {
@@ -261,10 +266,14 @@
       cls += ' is-on';
       text = t('net.bgOn', '后台累计运行中 · 心跳 {s} 秒前')
         .replace('{s}', String(a.ageSec == null ? 0 : a.ageSec));
-    } else {
+    } else if (a.ageSec != null && a.ageSec >= 0) {
       cls += ' is-warn';
       text = t('net.bgStale', '后台累计已开启，但代理未运行（上次心跳 {s} 秒前）')
-        .replace('{s}', String(a.ageSec == null ? 0 : a.ageSec));
+        .replace('{s}', String(a.ageSec));
+      if (a.error) text += ' · ' + String(a.error);
+    } else {
+      cls += ' is-warn';
+      text = t('net.bgDead', '后台累计已开启，但代理未运行');
       if (a.error) text += ' · ' + String(a.error);
     }
     node.textContent = text;

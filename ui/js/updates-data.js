@@ -19,6 +19,16 @@ window.PerfUpdateAreas = ['capture', 'realtime', 'network', 'other'];
 
 window.PerfUpdates = [
   {
+    date: '2026-11-26', version: '2.2.17',
+    title: '修复后台累计开启失败与数据安全',
+    items: [
+      ['fix', '修复「后台累计」开启必然失败并留下孤儿进程的问题：代理等待租约期间就上报心跳，宿主开启前先交棒、关闭时确认进程退出才清理。', 'network'],
+      ['fix', '历史数据文件损坏时不再清空重建：坏文件会改名留档（days.bad-*.json），历史可人工找回。', 'network'],
+      ['fix', '后台累计开启后，今日 / 月 / 按接口三种流量告警恢复触发。', 'network'],
+      ['fix', '统计区间不再把「本来没有流量」的日期误标为「部分数据」；后台累计运行时改保留天数、开关失败回滚也不会再与代理抢写数据。', 'network']
+    ]
+  },
+  {
     date: '2026-11-26', version: '2.2.16',
     title: '修复区间日历一直展开',
     items: [

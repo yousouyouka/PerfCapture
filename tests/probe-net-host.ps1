@@ -293,6 +293,10 @@ if ($aggFull.recv -eq 5000 -and $aggFull.partial -eq $false -and $aggFull.daysCo
 $aggPart = Get-NetAggregate '2026-06-15' '2026-06-20'
 if ($aggPart.recv -eq 0 -and $aggPart.partial -eq $true) { Ok '部分月份如实标记 partial 且不估算' } else { Bad ('partial 标记失败: recv=' + $aggPart.recv + ' partial=' + $aggPart.partial) }
 
+# 2.2.17 · P1：全新数据查近 30 天 → 纯无记录日不算 partial（新装 3 天数据不应显示「部分数据」）
+$aggFresh = Get-NetAggregate $b30.from $b30.to
+if ($aggFresh.partial -eq $false) { Ok '全新数据查近 30 天不标 partial（无记录 ≠ 数据不全）' } else { Bad ('近 30 天被误标 partial: daysCovered=' + $aggFresh.daysCovered) }
+
 # 只读模式不累加
 $script:NetReadOnly = $true
 $script:NetDayAcc = @{}

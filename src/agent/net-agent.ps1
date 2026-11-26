@@ -55,6 +55,7 @@ function Write-AgentLog([string]$Message) {
 function Write-AgentJson([string]$Err = '') {
     $doc = [ordered]@{
         pid       = $PID
+        state     = $script:AgentState
         startedAt = $script:StartedAt
         heartbeat = (Get-Date).ToString('o')
         lastTick  = $script:LastTick
@@ -112,19 +113,47 @@ try {
     }
 } catch { }
 
-# ---------- 租约（规则 2：新鲜 app 租约 → 等待重试，最多 3 次） ----------
+# ---------- 心跳先行（2.2.17 · P0 修复） ----------
+# 启动即写 agent.json（state=waiting）：宿主开启开关时在 5 秒内要求看到心跳，
+# 等待租约期间也必须让宿主知道「代理活着、正在等交棒」。心跳每 200ms 刷新一次。
+$script:AgentState = 'waiting'   # waiting → running → stopped
+Write-AgentLog ('代理启动 pid=' + $PID + ' 数据目录=' + $DataDir)
+Write-AgentJson ''
+
+# ---------- 租约（规则 2：新鲜 app 租约 → 等待宿主交棒，最多 3 次） ----------
+# 等待循环每 200ms 检查一次 stop 标志：宿主开启失败回滚时会写 stop 并在确认退出后删除，
+# 老实现 Sleep 满整段 ClaimWaitSec 才检查，导致孤儿进程（2.2.16 核查抓出的根因之一）。
+$claimSince = $null
 $waited = 0
+function Stop-AgentFromWait {
+    # 等待租约期间收到 stop：这里还没有 try/finally 保护，需要自己清场——
+    # 置 stopped 状态、删 stop 文件（与 finally 同一契约），否则残留标志会让下一个代理秒退。
+    Write-AgentLog '等待租约期间收到停止标志，退出'
+    $script:AgentState = 'stopped'
+    Write-AgentJson ''
+    try { Remove-Item -LiteralPath $stopPath -Force -ErrorAction SilentlyContinue } catch { }
+    exit 0
+}
 while ($true) {
+    if (Test-Path -LiteralPath $stopPath) { Stop-AgentFromWait }
     $c = Read-Claim
     if (-not $c -or $c.writer -ne 'app' -or -not $c.fresh) { break }
     if ($waited -ge 3) { Write-AgentLog '宿主仍持有租约，代理退出（不并行写）'; exit 0 }
     if ($ClaimWaitSec -le 0) { exit 0 }
-    Write-AgentLog ('宿主持有租约，等待 ' + $ClaimWaitSec + ' 秒后重试')
-    Start-Sleep -Seconds $ClaimWaitSec
+    if ($waited -eq 0) { Write-AgentLog ('宿主持有租约，等待交棒（每 ' + $ClaimWaitSec + ' 秒重试）') }
+    $waitLeft = $ClaimWaitSec
+    while ($waitLeft -gt 0) {
+        if (Test-Path -LiteralPath $stopPath) { Stop-AgentFromWait }
+        $step = [Math]::Min(200, $waitLeft * 1000)
+        Start-Sleep -Milliseconds $step
+        $waitLeft -= $step / 1000.0
+        Write-AgentJson ''
+    }
     $waited++
 }
 $claimSince = (Get-Date).ToString('o')
 Set-AgentClaim 'agent' $PID $claimSince
+$script:AgentState = 'running'
 [void](Import-NetDaysFile)
 $script:AgentDayKey = (Get-Date).ToString('yyyy-MM-dd')
 $script:AgentAcc = @{}
@@ -155,17 +184,9 @@ if ($ProviderScript -and (Test-Path -LiteralPath $ProviderScript)) {
     $script:AgentUseProvider = $true
 }
 
-function Get-AgentKind($m) {
-    # 分类规则与 36-NetMetrics.ps1 的 Get-NetKind 保持一致：物理（wifi/ethernet）与虚拟分开标。
-    if ($null -eq $m) { return 'other' }
-    try { if ($m.Virtual) { return 'virtual' } } catch { }
-    $mt = ''; $d = ''
-    try { $mt = [string]$m.MediaType } catch { }
-    try { $d = [string]$m.InterfaceDescription } catch { }
-    if ($mt -match '802\.11' -or $d -match 'wi-?fi|wireless|802\.11') { return 'wifi' }
-    if ($d -match 'bluetooth') { return 'bluetooth' }
-    if ($mt -match '802\.3' -or $d -match 'ethernet|realtek|gigabit|2\.5g|10g') { return 'ethernet' }
-    return 'other'
+function Get-NetAdapterKind($m) {
+    # 接口分类：实体唯一在 net-store.ps1（2.2.17 · P2 合并），宿主与代理共用，防止 __meta 种类漂移。
+    return (Get-NetAdapterKindShared $m)
 }
 
 function Get-AgentCounters {
@@ -190,7 +211,7 @@ function Get-AgentCounters {
                 $out += @{
                     ifIndex  = $idx
                     name     = [string]$s.Name
-                    kind     = Get-AgentKind $m
+                    kind     = Get-NetAdapterKind $m
                     recvTotal= [double]$s.ReceivedBytes
                     sentTotal= [double]$s.SentBytes
                 }
@@ -201,8 +222,6 @@ function Get-AgentCounters {
 }
 
 # ---------- 主循环 ----------
-Write-AgentLog ('代理启动 pid=' + $PID + ' 数据目录=' + $DataDir)
-Write-AgentJson ''
 $lastFlush = Get-Date
 $stopRequested = $false
 try {
@@ -263,6 +282,7 @@ try {
     }
 } finally {
     [void](Flush-AgentStats)
+    $script:AgentState = 'stopped'
     if ($stopRequested) { Write-AgentLog '收到停止标志，落盘退出' }
     Set-AgentClaim 'none' 0 (Get-Date).ToString('o')
     Write-AgentJson ''

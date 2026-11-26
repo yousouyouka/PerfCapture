@@ -48,10 +48,16 @@ if ($script:NetMonths[$oldMonth][5].r -eq 300 -and $script:NetMonths[$oldMonth][
 if ($script:NetDays.ContainsKey($fresh)) { Ok '保留期内日明细不受影响' } else { Bad '折月误删了保留期内的日明细' }
 if ((Compress-NetExpiredDays -Days 90) -eq 0) { Ok '重复折月安全（第二次折 0 天）' } else { Bad '重复折月又折了一次' }
 
-# ---- 3. 坏文件：按空历史处理，不抛异常 ----
+# ---- 3. 坏文件：按空历史处理且原文件改名留档，绝不让下一次落盘清掉历史（2.2.17 · P1 抗损） ----
 [IO.File]::WriteAllText($script:NetDaysPath, '{ this is not json', (New-Object Text.UTF8Encoding($false)))
 $okBad = Import-NetDaysFile
 if ($okBad -eq $false -and $script:NetDays.Count -eq 0 -and $script:NetMonths.Count -eq 0) { Ok '坏文件按空历史处理（返回 false，不抛异常）' } else { Bad '坏文件处理不正确' }
+$badArchived = @(Get-ChildItem -LiteralPath $work -Filter 'days.json.bad-*.json' -ErrorAction SilentlyContinue)
+if (-not (Test-Path -LiteralPath $script:NetDaysPath) -and $badArchived.Count -eq 1) { Ok '坏文件已改名留档（原位置清空，留档可查）' } else { Bad ('坏文件留档不对: 留档数=' + $badArchived.Count + ' 原文件存在=' + (Test-Path -LiteralPath $script:NetDaysPath)) }
+if ($badArchived.Count -eq 1 -and ([IO.File]::ReadAllText($badArchived[0].FullName)).StartsWith('{ this is not json')) { Ok '留档内容是坏文件原文（可人工排查）' } else { Bad '留档内容不是原文' }
+# 坏文件后的首次落盘得到的是全新历史，不会把空表覆盖到留档上
+$script:NetDays['2026-11-26'] = @{ 5 = @{ r = 1.0; s = 1.0 } }
+if ((Save-NetDaysFile) -and (Test-Path -LiteralPath $script:NetDaysPath)) { Ok '坏文件后的落盘正常重建 days.json' } else { Bad '坏文件后落盘失败' }
 
 # ---- 4. 写失败不破坏原文件 ----
 [IO.File]::WriteAllText($script:NetDaysPath, '{"__meta":{},"2026-11-25":{"5":{"r":1,"s":2}}}', (New-Object Text.UTF8Encoding($false)))

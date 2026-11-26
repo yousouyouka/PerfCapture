@@ -109,17 +109,19 @@ Remove-Item -LiteralPath $claimPath -Force -ErrorAction SilentlyContinue
 $args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $agent, '-DataDir', $work,
     '-Ticks', 0, '-IntervalMs', 200, '-FlushSec', 1, '-ClaimWaitSec', 0, '-ProviderScript', $provSeq)
 $bg = Start-Process -FilePath 'powershell.exe' -ArgumentList $args -PassThru -WindowStyle Hidden
+# 必须等代理真正认领租约（writer=agent）再发 stop：心跳先行设计下「等待租约」阶段也会写心跳，
+# 那个阶段收到 stop 的契约是清场退出（不认领、不留残留），不是运行中退出（2.2.17）
 $started = $false
-for ($i = 0; $i -lt 40; $i++) {
-    if (Test-Path -LiteralPath (Join-Path $traffic 'agent.json')) {
-        try {
-            $st = Get-Content -LiteralPath (Join-Path $traffic 'agent.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($st.heartbeat) { $started = $true; break }
-        } catch { }
-    }
+for ($i = 0; $i -lt 60; $i++) {
+    try {
+        if ((Test-Path -LiteralPath $claimPath) -and
+            ((Get-Content -LiteralPath $claimPath -Raw -Encoding UTF8 | ConvertFrom-Json).writer -eq 'agent')) {
+            $started = $true; break
+        }
+    } catch { }
     Start-Sleep -Milliseconds 250
 }
-if ($started) { Ok '常驻代理已启动（心跳可见）' } else { Bad '常驻代理没有心跳' }
+if ($started) { Ok '常驻代理已启动（租约已认领）' } else { Bad '常驻代理没有认领租约' }
 $stopPath = Join-Path $traffic 'agent.stop'
 [IO.File]::WriteAllText($stopPath, (Get-Date).ToString('o'), (New-Object Text.UTF8Encoding($false)))
 $exited = $bg.WaitForExit(10000)

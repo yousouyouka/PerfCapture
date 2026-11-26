@@ -31,22 +31,14 @@ $script:NetLoaded = $false
 
 # ---------- 一轮采样（runspace 里执行；单引号 here-string，禁止变量展开） ----------
 $script:NetSampleScript = @'
-param($Queue, $Ctl)
+param($Queue, $Ctl, $StorePath)
 
 # 网卡分类：物理（Wi-Fi / 以太网）与虚拟（VPN / 虚拟交换机）分开标，供界面与口径使用。
 # 依据：Get-NetAdapter 的 Virtual 布尔 + MediaType（'Native 802.11' / '802.3'）+ 描述关键词兜底。
-function Get-NetKind($m) {
-    if ($null -eq $m) { return 'other' }
-    try { if ($m.Virtual) { return 'virtual' } } catch { }
-    $mt = ''
-    $d = ''
-    try { $mt = [string]$m.MediaType } catch { }
-    try { $d = [string]$m.InterfaceDescription } catch { }
-    if ($mt -match '802\.11' -or $d -match 'wi-?fi|wireless|802\.11') { return 'wifi' }
-    if ($d -match 'bluetooth') { return 'bluetooth' }
-    if ($mt -match '802\.3' -or $d -match 'ethernet|realtek|gigabit|2\.5g|10g') { return 'ethernet' }
-    return 'other'
-}
+# 分类实体在 net-store.ps1（2.2.17 · P2 合并）：采样 runspace dot-source 同一份，
+# 防止这里与代理/宿主各写一份导致 __meta 种类漂移。
+if ($StorePath -and (Test-Path -LiteralPath $StorePath)) { . $StorePath }
+function Get-NetKind($m) { return (Get-NetAdapterKindShared $m) }
 
 $meta = @{}
 $metaByName = @{}   # 网卡名 -> ifIndex（裸 runspace 里统计对象没有 ifIndex 别名属性，按 Name 配对）
@@ -290,6 +282,9 @@ function Set-NetTotalScope([string]$Scope) {
 function Set-NetRetention([int]$Days) {
     if ($Days -lt 30 -or $Days -gt 3650) { return }
     $script:NetKeepDays = $Days
+    # 只读边界（2.2.17 · P1）：后台代理在写 days.json，宿主只更新阈值缓存，不抢写盘；
+    # 折叠与裁剪由代理按同一配置在它自己的落盘周期里执行。
+    if ($script:NetReadOnly) { return }
     if (-not $script:NetLoaded -or -not $script:NetDaysPath) { return }
     try {
         $folded = Compress-NetExpiredDays -Days $Days
@@ -408,7 +403,7 @@ function Initialize-NetPersistence {
         }
     } catch { }
     # 读盘统一走 net-store.ps1（2.2.15 · F1）：宿主与后台代理共用同一套解析，
-    # 坏文件返回 $false 并按空历史继续，绝不阻塞启动。
+    # 坏文件留档为 days.bad-<时间戳>.json 并按空历史继续，绝不阻塞启动（2.2.17 · P1 抗损）。
     try { [void](Import-NetDaysFile) } catch { Write-AppLog ('网络历史读取失败，按空历史处理: ' + $_.Exception.Message) 'WARN' }
     $script:NetDayKey = (Get-Date).ToString('yyyy-MM-dd')
     # 告警状态（2.2.9）：坏文件当没提醒过——宁可多提醒一次，也不要永远不提醒
@@ -427,10 +422,18 @@ function Initialize-NetPersistence {
         Write-AppLog ('告警状态读取失败，按未提醒处理: ' + $_.Exception.Message) 'WARN'
     }
     # 过期清理：日明细按保留期裁剪，但先折成月汇总再删（2.2.14 批次 D）
+    # 只读边界（2.2.17 · P1）：此时只读标志可能还没置位（Sync-NetBackground 在其后），
+    # 所以再看一眼租约——代理持有新鲜租约时宿主不折不改盘，折叠交给代理落盘时执行。
     try {
-        $script:NetKeepDays = Get-NetKeepDays
-        $folded = Compress-NetExpiredDays
-        if ($folded -gt 0) { Save-NetDays }
+        $canFold = -not $script:NetReadOnly
+        if ($canFold -and (Get-Command Test-NetClaimAvailable -ErrorAction SilentlyContinue)) {
+            $canFold = Test-NetClaimAvailable 'app'
+        }
+        if ($canFold) {
+            $script:NetKeepDays = Get-NetKeepDays
+            $folded = Compress-NetExpiredDays
+            if ($folded -gt 0) { Save-NetDays }
+        }
     } catch { }
 }
 
@@ -534,7 +537,9 @@ function Get-NetRangeBounds {
 }
 
 # 区间聚合（2.2.15 · G）：唯一的求和口径，Get-NetDaySum / Get-NetMonthSum 都走这里。
-# 规则：只累加有日明细的天；某月整月都在区间内且有月汇总 → 用月汇总精确补齐；其余标 partial，不按天数折算。
+# 规则：只累加有日明细的天；某月整月都在区间内且有月汇总 → 用月汇总精确补齐。
+# partial 语义（2.2.17 · P1 修正）：只标「该月存在月汇总（当月有流量、明细已折叠）但无法整月使用」；
+# 既无日明细也无月汇总的天是本来就没有记录（新装 / 无流量），不算 partial，不按天数折算。
 function Get-NetAggregate {
     param([string]$From, [string]$To, [string]$IfName = '')
     $filterIdx = 0
@@ -593,14 +598,16 @@ function Get-NetAggregate {
         }
         $cur = $cur.AddDays(1)
     }
-    # 月汇总补齐：只有「整月都落在区间内」且确实有该月汇总时才用；否则如实 partial
+    # 月汇总补齐：只有「整月都落在区间内」且确实有该月汇总时才用（2.2.17 · P1 partial 语义）。
+    # 该月没有月汇总 = 本来就没有记录，如实跳过；有汇总但整月不在区间内 → 无法取用，标 partial。
     $partial = $false
     foreach ($mk in @($missingMonths.Keys)) {
+        if (-not $script:NetMonths.ContainsKey($mk)) { continue }
         $mStart = $null
         try { $mStart = [datetime]::ParseExact($mk + '-01', 'yyyy-MM-dd', $null) } catch { }
         if (-not $mStart) { $partial = $true; continue }
         $mEnd = $mStart.AddMonths(1).AddDays(-1)
-        if ($mStart -ge $startDate -and $mEnd -le $endDate -and $script:NetMonths.ContainsKey($mk)) {
+        if ($mStart -ge $startDate -and $mEnd -le $endDate) {
             foreach ($idx in $script:NetMonths[$mk].Keys) {
                 if ($filterIdx -gt 0 -and $idx -ne $filterIdx) { continue }
                 if ($filterIdx -le 0) {
@@ -948,6 +955,7 @@ function Start-NetWorker {
         $ps = [PowerShell]::Create()
         [void]$ps.AddScript($script:NetSampleScript)
         [void]$ps.AddParameter('Queue', $script:NetQueue)
+        [void]$ps.AddParameter('StorePath', (Join-Path $script:Root 'src\app\net-store.ps1'))
         if (-not $script:NetCtl) { $script:NetCtl = @{ stop = $false } }
         $script:NetCtl.stop = $false
         $script:NetCtl.reverseDns = [bool]$script:NetReverseDnsWant

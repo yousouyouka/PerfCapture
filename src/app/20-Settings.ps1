@@ -24,6 +24,8 @@ function New-DefaultConfig {
         netBackground = $false
         # 统计区间（2.2.15 · G）：默认滚动 30 天；custom 才存固定起止日期
         netRange = @{ mode = 'last30'; from = ''; to = '' }
+        # 接口筛选（2.2.15 · H）：接口名，'' = 全部；找不到时回落全部但不清空配置
+        netIfFilter = ''
         # 总量口径（2.2.14 批次 B）：physical = 只算物理网卡（默认）；all = 含 VPN / 虚拟网卡。
         # 只影响 L1 合计数字（实时合计 / 今日 / 本月 / 历史 / 托盘），不折算、不去重。
         netTotalScope = 'physical'
@@ -169,6 +171,14 @@ function Set-ConfigValue {
                 $from = ''; $to = ''
             }
             $script:Cfg.netRange = @{ mode = $mode; from = $from; to = $to }
+            if ((Get-Command Send-NetTotals -ErrorAction SilentlyContinue) -and $script:NetConsumers.ContainsKey('page')) { Send-NetTotals }
+        }
+        'netIfFilter' {
+            # 接口筛选（2.2.15 · H）：只存接口名；当前不存在也保留配置（界面提示不可用）
+            if ($Value -isnot [string]) { return }
+            $nm = ([string]$Value).Trim()
+            if ($nm.Length -gt 64) { $nm = $nm.Substring(0, 64) }
+            $script:Cfg.netIfFilter = $nm
             if ((Get-Command Send-NetTotals -ErrorAction SilentlyContinue) -and $script:NetConsumers.ContainsKey('page')) { Send-NetTotals }
         }
         'netReverseDns' { if ($Value -is [bool]) { $script:Cfg.netReverseDns = $Value; if (Get-Command Set-NetReverseDns -ErrorAction SilentlyContinue) { Set-NetReverseDns $Value } } }
@@ -341,7 +351,7 @@ if (Test-Path $script:CfgPath) {
         # 以前只写不读，重启后又被默认值覆盖（用户选的档位与预热时长静默丢失）。
         foreach ($k in 'theme', 'language', 'seconds', 'minimize', 'sound', 'skip',
                        'preset', 'customBase', 'warmup', 'lastPid', 'windowW', 'windowH',
-                       'netAlertDayMB', 'netAlertMonthMB', 'netAlertIfMB', 'netKeepDays', 'netBackground', 'netRange', 'netReverseDns', 'netTotalScope', 'webhook',
+                       'netAlertDayMB', 'netAlertMonthMB', 'netAlertIfMB', 'netKeepDays', 'netBackground', 'netRange', 'netIfFilter', 'netReverseDns', 'netTotalScope', 'webhook',
                        'closeToTray', 'autoStart') {
             if ($null -ne $j.$k) { Set-ConfigValue $k $j.$k }
         }

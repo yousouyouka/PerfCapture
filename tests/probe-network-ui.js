@@ -52,6 +52,7 @@ const ids = {};
 ['netState', 'netStateText', 'netTotalRecv', 'netTotalSent', 'netTotalAcc', 'netTotalScope', 'netIfs', 'netEmpty',
  'netToday', 'netRange', 'netRangeSub', 'netRangeBtn', 'netCal', 'netCalTitle', 'netCalWeek', 'netCalGrid',
  'netCalQuick', 'netCalTip', 'netCalApply', 'netCalCancel', 'netCalPrev', 'netCalNext',
+ 'netIfFilter', 'netIfSub',
  'netBarsDays', 'netBarsMonths', 'netHistEmpty',
  'netPktmon', 'netPktmonCmd1', 'netPktmonCmd2', 'netPktmonCmd3', 'netPktmonCmd4', 'netPktmonNote',
  'netExportCsv', 'netExportJson', 'netExportNote',
@@ -182,7 +183,8 @@ const totals1 = {
   },
   meta: { '5': { name: 'WLAN', kind: 'wifi' }, '20': { name: '以太网', kind: 'ethernet' } },
   range: { mode: 'last30', from: '2026-10-25', to: '2026-11-23', recv: 1024 * 1024 * 3, sent: 1024 * 1024 * 0.5, partial: false, daysCovered: 30 },
-  agent: { enabled: false, running: false, ageSec: 0, pid: 0, error: '' }
+  agent: { enabled: false, running: false, ageSec: 0, pid: 0, error: '' },
+  ifFilter: '', ifFilterSaved: ''
 };
 P.handle({ type: 'netTotals', totals: totals1 });
 ok(ids.netToday.textContent === '110.0 KB', '今日 = 收+发合计（100K+10K → 110.0 KB）', '实际 ' + ids.netToday.textContent);
@@ -205,6 +207,19 @@ let modeSel = null;
 P.applyRangeMode('last7', (r) => { modeSel = r; });
 ok(!!modeSel && modeSel.mode === 'last7' && modeSel.from === '', '快捷项按 mode 提交');
 ok(P.rangeLabel({ mode: 'last90' }) === '近 90 天', '快捷项标签文案');
+
+/* ---- 2.2.15 · H：接口筛选 ---- */
+ok(ids.netIfFilter.children.length === 3, '筛选下拉 = 全部 + 两块物理网卡（实际 ' + ids.netIfFilter.children.length + '）');
+ok(ids.netIfFilter.children[0].value === '' && ids.netIfFilter.children[0].textContent === '全部接口', '首项为「全部接口」');
+ok(ids.netIfSub.textContent === '全部接口', '未筛选时副标题显示全部接口', '实际 ' + ids.netIfSub.textContent);
+let ifSel = null;
+ok(P.applyIfFilter('WLAN', (r) => { ifSel = r; }) === true && ifSel.netIfFilter === 'WLAN', '选择接口后提交 netIfFilter');
+P.handle({ type: 'netTotals', totals: Object.assign({}, totals1, {
+  ifFilter: '', ifFilterSaved: '消失的网卡'
+}) });
+ok(ids.netIfSub.textContent.indexOf('当前不可用') >= 0 && ids.netIfSub.textContent.indexOf('消失的网卡') >= 0,
+  '配置的接口已失效时副标题提示（且不清空配置）', '实际 ' + ids.netIfSub.textContent);
+ok(ids.netIfSub.className.indexOf('is-warn') >= 0, '失效提示使用警示样式');
 P.setRange({ mode: 'last30', from: '', to: '' });
 P.handle({ type: 'netTotals', totals: totals1 });
 ok(ids.netBarsDays.children.filter((c) => c.className === 'nt-bar-col').length === 30,

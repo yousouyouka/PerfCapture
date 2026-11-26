@@ -22,7 +22,9 @@
     /* 2.2.15 · F2：后台累计代理状态（来自 netTotals.agent） */
     agent: null,
     /* 2.2.15 · G：统计区间（宿主配置的镜像；数字仍以 netTotals.range 为准） */
-    range: { mode: 'last30', from: '', to: '' }
+    range: { mode: 'last30', from: '', to: '' },
+    /* 2.2.15 · H：接口筛选（saved = 配置值，effective = 宿主实际生效值） */
+    ifFilterSaved: '', ifFilter: ''
   };
 
   function $(id) { return document.getElementById(id); }
@@ -188,7 +190,9 @@
   }
   function setScope(scope) {
     state.scope = (scope === 'all') ? 'all' : 'physical';
+    ifSig = '';
     if (state.lastSample) { try { renderSample(state.lastSample); } catch (e) { } }
+    renderIfFilter();
   }
   function paintTotals(rSum, sSum, phys, tR, tS) {
     const rv = $('netTotalRecv'), sv = $('netTotalSent'), scope = $('netTotalScope');
@@ -237,7 +241,8 @@
     renderBars($('netBarsMonths'), t.months, false);
     state.agent = t.agent || null;
     renderAgentState();
-    renderAlertIfRows(false);
+    renderRange();
+    renderIfFilter();
     const any = (t.days || []).some((x) => (x.recv || 0) + (x.sent || 0) > 0) ||
                 (t.months || []).some((x) => (x.recv || 0) + (x.sent || 0) > 0);
     const he = $('netHistEmpty');
@@ -456,6 +461,71 @@
     }
   }
   initRangeTools();
+
+  /* ---- 接口筛选（2.2.15 · H）----
+     只影响「今日 / 区间 / 近 30 天图 / 近 12 月图」；实时逐卡、连接视图、阈值告警都不受影响。
+     选项来自 netTotals.meta 的物理网卡（scope=all 时含虚拟）；配置里失效的名字保留但提示不可用。 */
+  let ifSig = '';
+
+  function setIfFilter(saved) {
+    state.ifFilterSaved = String(saved || '');
+    if (!lastTotals) renderIfFilter();
+  }
+  function renderIfFilter() {
+    const sel = $('netIfFilter'), sub = $('netIfSub');
+    if (!sel) return;
+    const t0 = lastTotals || {};
+    const meta = t0.meta || {};
+    const names = [];
+    for (const idx of Object.keys(meta)) {
+      const mi = meta[idx] || {};
+      const nm = String(mi.name || '');
+      if (!nm) continue;
+      if (!inScope(String(mi.kind || 'other'))) continue;
+      if (names.indexOf(nm) < 0) names.push(nm);
+    }
+    names.sort();
+    const sig = names.join('\u0001') + '|' + state.scope;
+    if (sig !== ifSig) {
+      ifSig = sig;
+      while (sel.firstChild) sel.removeChild(sel.firstChild);
+      const all = document.createElement('option');
+      all.value = '';
+      all.textContent = t('net.ifAll', '全部接口');
+      sel.appendChild(all);
+      for (const nm of names) {
+        const o = document.createElement('option');
+        o.value = nm;
+        o.textContent = nm;
+        sel.appendChild(o);
+      }
+    }
+    const eff = String(t0.ifFilter || '');
+    const saved = String(t0.ifFilterSaved || state.ifFilterSaved || '');
+    state.ifFilter = eff;
+    state.ifFilterSaved = saved;
+    sel.value = (eff && names.indexOf(eff) >= 0) ? eff : '';
+    if (!sub) return;
+    if (saved && !eff) {
+      sub.textContent = t('net.ifUnavailable', '原选择「{n}」当前不可用').replace('{n}', saved);
+      sub.className = 'nt-range-sub nt-if-sub is-warn';
+    } else {
+      sub.textContent = eff || t('net.ifAll', '全部接口');
+      sub.className = 'nt-range-sub nt-if-sub';
+    }
+  }
+  /* sink 仅供探针注入；真实路径发 saveSettings 由宿主校验 */
+  function applyIfFilter(name, sink) {
+    const v = String(name == null ? '' : name);
+    if (typeof sink === 'function') { sink({ netIfFilter: v }); return true; }
+    send({ cmd: 'saveSettings', settings: { netIfFilter: v } });
+    return true;
+  }
+  function initIfTools() {
+    const sel = $('netIfFilter');
+    if (sel && sel.addEventListener) sel.addEventListener('change', () => applyIfFilter(sel.value));
+  }
+  initIfTools();
 
   function renderBars(box, arr, isDays) {
     if (!box) return;
@@ -881,6 +951,8 @@
     renderAlertIfRows(true);
     renderAgentState();
     renderRange();
+    ifSig = '';
+    renderIfFilter();
   }
 
   window.PerfNetwork = {
@@ -888,6 +960,7 @@
     exportRows: exportRows, buildCsv: buildCsv, buildJson: buildJson, doExport: doExport,
     setAlertIf: setAlertIf, alertIfValue: alertIfValue, copyPktmonCommand: copyPktmonCommand,
     setScope: setScope, inScope: inScope,
-    setRange: setRange, rangeLabel: rangeLabel, applyRange: applyRange, applyRangeMode: applyRangeMode
+    setRange: setRange, rangeLabel: rangeLabel, applyRange: applyRange, applyRangeMode: applyRangeMode,
+    setIfFilter: setIfFilter, applyIfFilter: applyIfFilter
   };
 })();

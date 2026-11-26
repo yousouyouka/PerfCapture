@@ -104,6 +104,9 @@
 .nt-cal-quick button:hover { color: var(--text); border-color: var(--line-strong); }
 .nt-cal-foot { display: flex; align-items: center; gap: 0.35rem; justify-content: flex-end; }
 .nt-cal-tip { flex: 1 1 auto; font-size: 0.58rem; color: var(--faint); }
+/* 接口筛选（2.2.15 · H）：下拉与副标题 */
+.nt-if-select { width: 100%; font-size: 0.66rem; padding: 0.18rem 0.35rem; }
+.nt-if-sub.is-warn { color: var(--warn, var(--muted)); }
 
 /* 接口卡列表 */
 .net-ifs {

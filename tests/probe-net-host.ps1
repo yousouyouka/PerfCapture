@@ -303,6 +303,20 @@ if ($script:NetDayAcc.Count -eq 0) { Ok '只读模式（后台代理接管）宿
 $script:NetReadOnly = $false
 $script:NetLastTotals = @{}
 
+# ---- 13. 2.2.15 · H：接口筛选（只影响今日/区间/两张图） ----
+$script:Cfg.netRange = @{ mode = 'custom'; from = $dayKey; to = $dayKey }
+$script:Cfg.netIfFilter = ''
+$snapAll = Get-NetTotalsSnapshot
+$script:Cfg.netIfFilter = 'WLAN'
+$snapW = Get-NetTotalsSnapshot
+$script:Cfg.netIfFilter = '不存在的网卡'
+$snapU = Get-NetTotalsSnapshot
+if ($snapW.ifFilter -eq 'WLAN') { Ok '接口筛选生效值回传（WLAN）' } else { Bad ('ifFilter 回传异常: ' + $snapW.ifFilter) }
+if ([double]$snapW.today.recv -gt 0 -and [double]$snapW.today.recv -le [double]$snapAll.today.recv) { Ok '今日按接口过滤（单接口 ≤ 全部）' } else { Bad ('按接口过滤异常: W=' + $snapW.today.recv + ' all=' + $snapAll.today.recv) }
+if ($snapW.days.Count -eq 30 -and [double]$snapW.days[$snapW.days.Count - 1].recv -eq [double]$snapW.today.recv) { Ok '近 30 天图的今天柱与筛选后的今日一致' } else { Bad '趋势图没有跟随接口筛选' }
+if ($snapU.ifFilter -eq '' -and $snapU.ifFilterSaved -eq '不存在的网卡') { Ok '失效接口回落全部但保留配置值' } else { Bad ('失效接口处理异常: eff=' + $snapU.ifFilter + ' saved=' + $snapU.ifFilterSaved) }
+$script:Cfg.netIfFilter = ''
+
 # ---- 清理 ----
 Stop-NetSampler
 try { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue } catch { }

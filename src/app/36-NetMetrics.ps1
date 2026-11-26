@@ -662,14 +662,14 @@ function Get-NetTotalsSnapshot {
     $daysArr = New-Object System.Collections.Generic.List[object]
     for ($i = 29; $i -ge 0; $i--) {
         $d = (Get-Date).Date.AddDays(-$i).ToString('yyyy-MM-dd')
-        $sum = Get-NetDaySum $d
+        $sum = Get-NetDaySum $d $agg.ifIndex
         [void]$daysArr.Add(@{ d = $d; recv = $sum.recv; sent = $sum.sent })
     }
     $monthsArr = New-Object System.Collections.Generic.List[object]
     $base = Get-Date -Day 1
     for ($i = 11; $i -ge 0; $i--) {
         $m = $base.AddMonths(-$i).ToString('yyyy-MM')
-        $msum = Get-NetMonthSum $m
+        $msum = Get-NetMonthSum $m $agg.ifIndex
         [void]$monthsArr.Add(@{ m = $m; recv = $msum.recv; sent = $msum.sent })
     }
     # 按接口日明细（近 30 天，含今天未落盘增量）：历史导出用（2.2.8 批次 B）。

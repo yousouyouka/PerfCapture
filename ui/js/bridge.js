@@ -52,6 +52,8 @@ function handleMessage(msg) {
       if (bgEl) bgEl.checked = s.netBackground === true;
       /* 2.2.15 · G：统计区间以宿主配置为准（netTotals.range 会再校正一次） */
       if (window.PerfNetwork && window.PerfNetwork.setRange) window.PerfNetwork.setRange(s.netRange || { mode: 'last30', from: '', to: '' });
+      /* 2.2.15 · H：接口筛选（实际生效值由 netTotals.ifFilter 校正） */
+      if (window.PerfNetwork && window.PerfNetwork.setIfFilter) window.PerfNetwork.setIfFilter(s.netIfFilter || '');
       /* 2.2.14 批次 B：合计口径以宿主配置为唯一事实来源；老配置缺键回落 physical */
       const scope = s.netTotalScope === 'all' ? 'all' : 'physical';
       const scopeEl = document.getElementById('netTotalScopeSel');

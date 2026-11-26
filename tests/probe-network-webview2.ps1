@@ -331,7 +331,7 @@ Assert ($r8.hint -match '0\s*/\s*(共\s*)?2') "筛选计数显示 0 / 2（实际
 Assert ($r8.q5 -eq 2) '清空筛选恢复全部 2 行'
 Assert ($r8.rows -eq 4) '口径表 L1–L4 共 4 行（实际 ' + $r8.rows + '）'
 Assert ($r8.badges -ge 4) '口径表每层都有来源角标'
-Assert ($r8.totalBadges -eq 5) '汇总五个数字旁都有 L1 角标（实际 ' + $r8.totalBadges + '）'
+Assert ($r8.totalBadges -eq 6) '汇总六个数字/筛选旁都有 L1 角标（实际 ' + $r8.totalBadges + '）'
 Assert ($r8.ph -ne '' -and $r8.ph -notmatch 'net\.') '搜索框占位文案已渲染（不是 key）'
 Assert ([double]$r8.openH -gt 80) '展开后口径表有实际高度（实际 ' + $r8.openH + '）'
 Assert ($r8.thCount -eq 6 -and $r8.thList -match '本地接口') "连接表新增「本地接口」列（实际 '$($r8.thList)'）"
@@ -532,6 +532,32 @@ $r20 = Exec @"
 Pump 250
 $sentLast7 = ($script:UiMsgs | Where-Object { $_ -match 'last7' }).Count -gt 0
 Assert ($r20.hidden -eq $true -and $sentLast7) '快捷项「近 7 天」直接提交并关闭' ('quick 未提交: hidden=' + $r20.hidden + ' sent=' + $sentLast7)
+
+# ---- 12. 批次 H（2.2.15）：接口筛选 ----
+$r21 = Exec @"
+(function(){
+  /* 重新注入带 meta 的汇总：批次 C 的空状态用例把 meta 清空过，这里恢复后再量下拉 */
+  handleMessage({ type: 'netTotals', totals: {
+    today: { recv: 0, sent: 0 }, month: { recv: 0, sent: 0 }, days: [], months: [], ifDays: {},
+    meta: { '5': { name: 'WLAN', kind: 'wifi' }, '20': { name: 'Ethernet', kind: 'ethernet' } },
+    range: { mode: 'last30', from: '2026-10-25', to: '2026-11-23', recv: 0, sent: 0, partial: false, daysCovered: 0 },
+    agent: { enabled: false, running: false, ageSec: 0, pid: 0, error: '' } } });
+  var sel = document.getElementById('netIfFilter');
+  var opts = sel ? Array.prototype.slice.call(sel.options) : [];
+  var sub0 = document.getElementById('netIfSub').textContent;
+  sel.value = 'WLAN';
+  sel.dispatchEvent(new Event('change'));
+  var sub1 = document.getElementById('netIfSub').textContent;
+  return JSON.stringify({ nOpts: opts.length, optList: opts.map(function(o){ return o.textContent; }).join(','), subBefore: sub0, subAfter: sub1 });
+})()
+"@
+Pump 250
+$sentIf = ($script:UiMsgs | Where-Object { $_ -match 'netIfFilter' }).Count -gt 0
+Assert ($r21.nOpts -eq 3) "接口下拉 = 全部 + 两块物理网卡（实际 $($r21.nOpts)）"
+Assert ($r21.optList -match 'WLAN' -and $r21.optList -match 'Ethernet') "下拉包含两块物理网卡（实际 '$($r21.optList)'）"
+Assert ($r21.subBefore -match '全部接口') "默认副标题为全部接口（实际 '$($r21.subBefore)'）"
+Assert $sentIf '选择接口后发送 netIfFilter 保存命令' '没有收到 netIfFilter 命令'
+Assert ($r21.subAfter -eq $r21.subBefore) '界面不做乐观更新（等宿主回传生效值）'
 
 if ($fail -eq 0) { Ok '网络页真 WebView2 自证全部通过' } else { Write-Host "失败 $fail 项" -ForegroundColor Red }
 try { $form.Dispose() } catch { }

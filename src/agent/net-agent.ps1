@@ -16,7 +16,7 @@ param(
     [string]$DataDir = '',
     [int]$Ticks = 0,
     [string]$ProviderScript = '',
-    [int]$ClaimWaitSec = 60
+    [int]$ClaimWaitSec = -1   # -1 = 用 net-store 的 NetLeaseRetrySec；0 = 不等待（测试用）
 )
 
 $ErrorActionPreference = 'Continue'
@@ -84,7 +84,7 @@ function Read-Claim {
         $j = Get-Content -LiteralPath $claimPath -Raw -Encoding UTF8 | ConvertFrom-Json
         $age = 999999
         if ($j.heartbeat) { try { $age = [int]((Get-Date) - [datetime]$j.heartbeat).TotalSeconds } catch { } }
-        return @{ writer = [string]$j.writer; ageSec = [math]::Max(0, $age); fresh = ($age -le 120) }
+        return @{ writer = [string]$j.writer; ageSec = [math]::Max(0, $age); fresh = ($age -le $script:NetClaimFreshSec) }
     } catch { return $null }
 }
 
@@ -95,10 +95,32 @@ try {
     if (-not $mutex.WaitOne(0)) { exit 0 }
 } catch { }
 
+# ---------- 隐藏自身控制台（2.2.18 · 窗口问题） ----------
+# 计划任务虽带 -WindowStyle Hidden，Interactive 登录会话下 Windows 仍可能给用户桌面弹一个
+# 控制台窗口；用户点 X 关闭窗口 = 直接杀掉代理，后台累计随之停止。这里让进程在早期自行
+# 隐藏，与启动方式无关（计划任务 / 立即启动 / 手动执行都生效）。SW_HIDE = 0。
+function Hide-AgentConsole {
+    try {
+        if (-not ('PerfCapture.ConsoleNative' -as [type])) {
+            Add-Type -Namespace PerfCapture -Name ConsoleNative -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern System.IntPtr GetConsoleWindow();
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool ShowWindow(System.IntPtr hWnd, int nCmdShow);
+'@
+        }
+        $hwnd = [PerfCapture.ConsoleNative]::GetConsoleWindow()
+        if ($hwnd -ne [IntPtr]::Zero) { [void][PerfCapture.ConsoleNative]::ShowWindow($hwnd, 0) }
+    } catch { }
+}
+Hide-AgentConsole
+
 # ---------- 存储层 ----------
 $store = Join-Path (Split-Path $PSScriptRoot -Parent) 'app\net-store.ps1'
 if (-not (Test-Path -LiteralPath $store)) { Write-AgentLog '缺少 net-store.ps1，退出'; exit 1 }
 . $store
+# 未显式传值时，重试间隔统一走存储层常量（2.2.18 · P3）；0 仍是测试用的「不等待」
+if ($ClaimWaitSec -lt 0) { $ClaimWaitSec = $script:NetLeaseRetrySec }
 $script:NetTrafficDir = $trafficDir
 $script:NetDaysPath = Join-Path $trafficDir 'days.json'
 function Write-AppLog([string]$m, [string]$lvl = 'INFO') { Write-AgentLog ($lvl + ' ' + $m) }
@@ -115,13 +137,13 @@ try {
 
 # ---------- 心跳先行（2.2.17 · P0 修复） ----------
 # 启动即写 agent.json（state=waiting）：宿主开启开关时在 5 秒内要求看到心跳，
-# 等待租约期间也必须让宿主知道「代理活着、正在等交棒」。心跳每 200ms 刷新一次。
+# 等待租约期间也必须让宿主知道「代理活着、正在等交棒」。心跳每秒刷新一次。
 $script:AgentState = 'waiting'   # waiting → running → stopped
 Write-AgentLog ('代理启动 pid=' + $PID + ' 数据目录=' + $DataDir)
 Write-AgentJson ''
 
 # ---------- 租约（规则 2：新鲜 app 租约 → 等待宿主交棒，最多 3 次） ----------
-# 等待循环每 200ms 检查一次 stop 标志：宿主开启失败回滚时会写 stop 并在确认退出后删除，
+# 等待循环每 1 秒检查一次 stop 标志：宿主开启失败回滚时会写 stop 并在确认退出后删除，
 # 老实现 Sleep 满整段 ClaimWaitSec 才检查，导致孤儿进程（2.2.16 核查抓出的根因之一）。
 $claimSince = $null
 $waited = 0
@@ -144,7 +166,7 @@ while ($true) {
     $waitLeft = $ClaimWaitSec
     while ($waitLeft -gt 0) {
         if (Test-Path -LiteralPath $stopPath) { Stop-AgentFromWait }
-        $step = [Math]::Min(200, $waitLeft * 1000)
+        $step = [Math]::Min(1000, $waitLeft * 1000)
         Start-Sleep -Milliseconds $step
         $waitLeft -= $step / 1000.0
         Write-AgentJson ''

@@ -1300,11 +1300,13 @@ foreach ($need in 'Import-NetDaysFile', 'Save-NetDaysFile', 'Compress-NetExpired
 }
 if ($storePs -notmatch 'Move-Item' -or $storePs -notmatch 'Start-Sleep -Milliseconds 200') { Bad 'net-store.ps1 落盘不是原子替换 + 重试' }
 $agentPs = Get-Content (Join-Path $root 'src\agent\net-agent.ps1') -Raw -Encoding UTF8
-foreach ($need in 'Local\PerfCapture-NetAgent', 'agent.stop', 'ClaimWaitSec', 'Compress-NetExpiredDays', 'Get-AgentCounters') {
+foreach ($need in 'Local\PerfCapture-NetAgent', 'agent.stop', 'ClaimWaitSec', 'Compress-NetExpiredDays', 'Get-AgentCounters', 'GetConsoleWindow', 'ShowWindow', 'NetLeaseRetrySec', 'NetClaimFreshSec') {
     if ($agentPs -notmatch [regex]::Escape($need)) { Bad "net-agent.ps1 缺 $need" }
 }
+# 2.2.18：代理必须自隐藏控制台，否则 Interactive 计划任务会弹黑窗、用户一关就等于停掉累计
+if ($agentPs -notmatch 'Hide-AgentConsole') { Bad 'net-agent.ps1 缺 Hide-AgentConsole 自隐藏入口' }
 $agentHostPs = Get-Content (Join-Path $root 'src\app\37-NetAgent.ps1') -Raw -Encoding UTF8
-foreach ($need in 'PerfCapture-NetAgent', 'RunLevel Limited', 'Enter-NetReadOnly', 'Exit-NetReadOnly', 'Update-NetWriterMode', 'Sync-NetBackground', 'Test-NetClaimAvailable') {
+foreach ($need in 'PerfCapture-NetAgent', 'RunLevel Limited', 'Enter-NetReadOnly', 'Exit-NetReadOnly', 'Update-NetWriterMode', 'Sync-NetBackground', 'Test-NetClaimAvailable', 'procAlive', 'NetAgentStaleSec') {
     if ($agentHostPs -notmatch [regex]::Escape($need)) { Bad "37-NetAgent.ps1 缺 $need" }
 }
 if ($agentHostPs -match 'RunLevel Highest') { Bad '后台累计代理不得使用最高权限（与自启任务混淆）' }

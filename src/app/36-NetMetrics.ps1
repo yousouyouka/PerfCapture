@@ -425,12 +425,14 @@ function Initialize-NetPersistence {
     # 只读边界（2.2.17 · P1）：此时只读标志可能还没置位（Sync-NetBackground 在其后），
     # 所以再看一眼租约——代理持有新鲜租约时宿主不折不改盘，折叠交给代理落盘时执行。
     try {
+        # 保留期缓存值无条件刷新（2.2.18 · P2）：代理持租约时只是「不折叠、不落盘」，
+        # 但内存里的 NetKeepDays 仍须跟上配置；否则代理一死宿主接管，保留期会静默退回 400 天。
+        $script:NetKeepDays = Get-NetKeepDays
         $canFold = -not $script:NetReadOnly
         if ($canFold -and (Get-Command Test-NetClaimAvailable -ErrorAction SilentlyContinue)) {
             $canFold = Test-NetClaimAvailable 'app'
         }
         if ($canFold) {
-            $script:NetKeepDays = Get-NetKeepDays
             $folded = Compress-NetExpiredDays
             if ($folded -gt 0) { Save-NetDays }
         }

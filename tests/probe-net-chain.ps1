@@ -176,6 +176,41 @@ try { $cE = Get-Content -LiteralPath $claimPath -Raw -Encoding UTF8 | ConvertFro
 if ($cE -and [string]$cE.writer -eq 'app') { Ok '清理后租约回到宿主（writer=app）' } else { Bad ('清理后租约异常: ' + ($cE | ConvertTo-Json -Compress)) }
 if (-not (Test-Path -LiteralPath $stopPath)) { Ok 'E 段停止标志已清理' } else { Bad 'E 段 agent.stop 残留' }
 
+# ---- F. 用户关掉代理控制台窗口（= 进程被强杀、无 stop 标志）→ 宿主立即接管（2.2.18 · P2） ----
+# 点窗口 X 不会走 agent.stop 契约：agent.json 心跳仍新鲜、state=running，但进程已死。
+# 旧逻辑只看 ageSec，宿主要空等 NetAgentStaleSec（180 秒）才接管，这段时间无人累计。
+$script:Cfg.netBackground = $true
+try { Set-NetBackground $true } catch { }
+if (Wait-ClaimWriter 'agent' 15 -and Wait-AgentState 'running' 15) { Ok 'F 段代理重新接管' } else { Bad 'F 段代理未能接管' }
+if (Test-AgentAlive) {
+    try { Stop-Process -Id $script:StubAgentProc.Id -Force -ErrorAction SilentlyContinue } catch { }
+}
+$deadlineF0 = (Get-Date).AddSeconds(5)
+while ((Get-Date) -lt $deadlineF0 -and (Test-AgentAlive)) { Start-Sleep -Milliseconds 100 }
+if (-not (Test-AgentAlive)) { Ok '强杀代理进程（模拟关窗口）' } else { Bad '模拟关窗口失败：代理仍存活' }
+$fHbAge = -1
+try {
+    $jF = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($jF.heartbeat) { $fHbAge = [int]((Get-Date) - [datetime]$jF.heartbeat).TotalSeconds }
+} catch { }
+if ($fHbAge -ge 0 -and $fHbAge -lt $script:NetAgentStaleSec) {
+    Ok ('心跳仍新鲜（' + $fHbAge + ' 秒）但进程已死：命中立即接管分支')
+} else {
+    Bad ('模拟场景不成立：心跳年龄 ' + $fHbAge + ' 秒')
+}
+$swF = [Diagnostics.Stopwatch]::StartNew()
+$script:NetAgentLastCheck = $null
+Invoke-NetTick
+$swF.Stop()
+if (-not $script:NetReadOnly) {
+    Ok ('进程已死后立即恢复写入（' + $swF.ElapsedMilliseconds + ' ms，未等 180 秒）')
+} else {
+    Bad '宿主仍在只读，等待 stale 阈值才接管（2.2.17 残留 P2）'
+}
+$cF = $null
+try { $cF = Get-Content -LiteralPath $claimPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
+if ($cF -and [string]$cF.writer -eq 'app') { Ok 'F 段租约立即回到宿主' } else { Bad ('F 段租约异常: ' + ($cF | ConvertTo-Json -Compress)) }
+
 # ---- 清理 ----
 if (Test-AgentAlive) { try { Stop-Process -Id $script:StubAgentProc.Id -Force -ErrorAction SilentlyContinue } catch { } }
 $script:Cfg.netBackground = $false

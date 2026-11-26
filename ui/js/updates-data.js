@@ -19,6 +19,15 @@ window.PerfUpdateAreas = ['capture', 'realtime', 'network', 'other'];
 
 window.PerfUpdates = [
   {
+    date: '2026-11-26', version: '2.2.18',
+    title: '后台累计不再弹出控制台窗口',
+    items: [
+      ['fix', '后台累计代理启动后自行隐藏控制台：计划任务在 Interactive 会话下弹出的黑色窗口不再出现，关掉程序也不再影响累计。', 'network'],
+      ['fix', '代理被关闭或崩溃时，程序不再空等 3 分钟：确认进程已退出就立即接管写入，累计不中断。', 'network'],
+      ['fix', '修正代理持租约期间历史保留天数不刷新、下次接管时静默退回 400 天的问题。', 'network']
+    ]
+  },
+  {
     date: '2026-11-26', version: '2.2.17',
     title: '修复后台累计开启失败与数据安全',
     items: [

@@ -113,6 +113,10 @@ function Get-NetAgentStatus {
         error       = $err
         agentState  = $state
         heartbeatOk = $hb
+        # 供 Update-NetWriterMode 判断「心跳还在但进程已死」（2.2.18 · P2）：
+        # 用户关掉代理窗口时进程被直接终止，agent.json 心跳会残留到 stale 阈值，
+        # 只看 ageSec 会让宿主白等 3 分钟、期间无人累计。
+        procAlive   = [bool]$procAlive
     }
 }
 
@@ -248,8 +252,13 @@ function Update-NetWriterMode {
         return
     }
     if (-not $st.heartbeatOk) {
-        if ($st.ageSec -gt 180) {
-            Write-AppLog ('后台累计代理心跳超时（' + $st.ageSec + ' 秒），本程序接管写入') 'WARN'
+        # 进程已死就立即接管，不要空等 stale 阈值（2.2.18 · P2）：
+        # 用户关掉代理的控制台窗口 = 进程被强杀，心跳残留但 procAlive=false。
+        # ageSec < 0 表示没有心跳记录（还没启动过），不抢，避免误判。
+        $procGone = ($st.ageSec -ge 0 -and -not [bool]$st.procAlive)
+        if ($st.ageSec -gt $script:NetAgentStaleSec -or $procGone) {
+            $why = if ($procGone) { '代理进程已退出' } else { ('心跳超时 ' + $st.ageSec + ' 秒') }
+            Write-AppLog ('后台累计代理失联（' + $why + '），本程序接管写入') 'WARN'
             [void](Set-NetClaim 'app' $PID (Get-Date).ToString('o'))
             $script:NetLastTotals = @{}
             Exit-NetReadOnly

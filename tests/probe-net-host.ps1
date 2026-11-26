@@ -20,10 +20,11 @@ $script:UiPushed = New-Object System.Collections.ArrayList
 function Send-ToUi($payload) { [void]$script:UiPushed.Add($payload) }
 $script:Cfg = @{ netAlertDayMB = 0; netAlertMonthMB = 0; netAlertIfMB = @{}; netKeepDays = 400 }
 
-# ---- dot-source 被测模块（2.2.15：存储层先行，36 只留兼容壳） ----
+# ---- dot-source 被测模块（2.2.15：存储层先行；37 提供租约/状态，36 只留兼容壳） ----
 . (Join-Path $root 'src\app\net-store.ps1')
 . (Join-Path $root 'src\app\36-NetMetrics.ps1')
-Ok 'net-store.ps1 + 36-NetMetrics.ps1 dot-source 成功'
+. (Join-Path $root 'src\app\37-NetAgent.ps1')
+Ok 'net-store.ps1 + 36-NetMetrics.ps1 + 37-NetAgent.ps1 dot-source 成功'
 
 # ---- 1. 持久化初始化（空历史） ----
 Initialize-NetPersistence
@@ -268,6 +269,39 @@ $doc3 = Get-Content -LiteralPath $script:NetDaysPath -Raw -Encoding UTF8 | Conve
 if ($doc3.PSObject.Properties['__months'] -and $doc3.__months.PSObject.Properties['2020-01']) { Ok 'days.json 持久保存 __months 节点' } else { Bad 'days.json 未保存月汇总节点' }
 $script:Cfg.netKeepDays = 400
 $script:Cfg.netTotalScope = 'physical'
+
+# ---- 12. 2.2.15 · G：区间聚合（精确求和 / 整月补齐 / partial / 只读不累加） ----
+$script:Cfg.netRange = @{ mode = 'last30'; from = ''; to = '' }
+$b30 = Get-NetRangeBounds
+$spanDays = ([datetime]::ParseExact($b30.to, 'yyyy-MM-dd', $null) - [datetime]::ParseExact($b30.from, 'yyyy-MM-dd', $null)).Days
+if ($b30.mode -eq 'last30' -and $spanDays -eq 29) { Ok ('近 30 天区间 = 今天往前 29 天（跨度 ' + $spanDays + '）') } else { Bad ('近 30 天区间异常: ' + $b30.from + '→' + $b30.to) }
+$snapDef = Get-NetTotalsSnapshot
+if ($snapDef.range -and $snapDef.range.mode -eq 'last30' -and [double]$snapDef.range.recv -gt 0) { Ok '默认区间聚合有值' } else { Bad '默认区间聚合为空' }
+if ($snapDef.agent -and $snapDef.agent.enabled -eq $false) { Ok 'netTotals 带 agent 状态（默认未启用）' } else { Bad 'netTotals 缺 agent 状态' }
+
+$script:Cfg.netRange = @{ mode = 'custom'; from = $dayKey; to = $dayKey }
+$snapDay = Get-NetTotalsSnapshot
+if ($snapDay.range -and $snapDay.range.from -eq $dayKey -and [double]$snapDay.range.recv -eq [double]$snapDay.today.recv) { Ok '单日自定义区间与今日一致' } else { Bad '单日自定义区间不一致' }
+$script:Cfg.netRange = @{ mode = 'custom'; from = '2026-13-01'; to = $dayKey }
+$snapBad = Get-NetTotalsSnapshot
+if ($snapBad.range -and $snapBad.range.mode -eq 'last30') { Ok '非法自定义区间回退近 30 天' } else { Bad '非法自定义区间没有回退' }
+
+# 整月补齐 vs partial
+$script:NetMonths['2026-06'] = @{ 5 = @{ r = 5000.0; s = 500.0 } }
+$aggFull = Get-NetAggregate '2026-06-01' '2026-06-30'
+if ($aggFull.recv -eq 5000 -and $aggFull.partial -eq $false -and $aggFull.daysCovered -eq 0) { Ok '整月都在区间内时用月汇总精确补齐' } else { Bad ('整月补齐失败: recv=' + $aggFull.recv + ' partial=' + $aggFull.partial) }
+$aggPart = Get-NetAggregate '2026-06-15' '2026-06-20'
+if ($aggPart.recv -eq 0 -and $aggPart.partial -eq $true) { Ok '部分月份如实标记 partial 且不估算' } else { Bad ('partial 标记失败: recv=' + $aggPart.recv + ' partial=' + $aggPart.partial) }
+
+# 只读模式不累加
+$script:NetReadOnly = $true
+$script:NetDayAcc = @{}
+$ifRO = [ordered]@{ ifIndex = 5; name = 'WLAN'; desc = 'Intel'; kind = 'wifi'; status = 'Up'; linkSpeed = ''; recvBps = 1; sentBps = 1; recvTotal = 9000000; sentTotal = 900000 }
+Enqueue-JsonSample 't5' @($ifRO) @()
+Invoke-NetTick
+if ($script:NetDayAcc.Count -eq 0) { Ok '只读模式（后台代理接管）宿主不累加' } else { Bad '只读模式仍在累加' }
+$script:NetReadOnly = $false
+$script:NetLastTotals = @{}
 
 # ---- 清理 ----
 Stop-NetSampler

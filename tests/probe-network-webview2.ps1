@@ -121,6 +121,8 @@ $null = Exec @'
   handleMessage({ type: 'netTotals', totals: {
     today: { recv: 102400, sent: 10240 }, month: { recv: 3145728, sent: 524288 },
     days: days, months: months,
+    range: { mode: 'last30', from: '2026-10-25', to: '2026-11-23', recv: 3145728, sent: 524288, partial: false, daysCovered: 30 },
+    agent: { enabled: false, running: false, ageSec: 0, pid: 0, error: '' },
     ifDays: { '2026-11-22': { '5': { r: 1024, s: 100 } },
               '2026-11-23': { '5': { r: 4096, s: 400 }, '20': { r: 2048, s: 200 } } },
     meta: { '5': { name: 'WLAN', kind: 'wifi' }, '20': { name: 'Ethernet', kind: 'ethernet' } } } });
@@ -171,9 +173,10 @@ $r4 = Exec "(function(){ var el=document.querySelector('.nt-line-recv'); var car
 Assert ($r4.stroke -match '^\s*(rgb|rgba|hsl|#)') '暗色主题下曲线颜色仍可解析'
 
 # ---- 4. 持久化汇总渲染 ----
-$r5 = Exec "(function(){ return JSON.stringify({ today: document.getElementById('netToday').textContent, month: document.getElementById('netMonth').textContent, dayBars: document.querySelectorAll('#netBarsDays .nt-bar-col').length, monthBars: document.querySelectorAll('#netBarsMonths .nt-bar-col').length, histHidden: document.getElementById('netHistEmpty').hidden, barR: getComputedStyle(document.querySelector('.nt-bar-r')).backgroundColor, trendDays: document.querySelectorAll('#netBarsDays .nt-trend .nt-trend-line').length, trendMonths: document.querySelectorAll('#netBarsMonths .nt-trend .nt-trend-line').length, trendStroke: (function(){ var e=document.querySelector('.nt-trend-line'); return e ? getComputedStyle(e).stroke : ''; })() }); })()"
+$r5 = Exec "(function(){ return JSON.stringify({ today: document.getElementById('netToday').textContent, range: document.getElementById('netRange').textContent, rangeSub: document.getElementById('netRangeSub').textContent, dayBars: document.querySelectorAll('#netBarsDays .nt-bar-col').length, monthBars: document.querySelectorAll('#netBarsMonths .nt-bar-col').length, histHidden: document.getElementById('netHistEmpty').hidden, barR: getComputedStyle(document.querySelector('.nt-bar-r')).backgroundColor, trendDays: document.querySelectorAll('#netBarsDays .nt-trend .nt-trend-line').length, trendMonths: document.querySelectorAll('#netBarsMonths .nt-trend .nt-trend-line').length, trendStroke: (function(){ var e=document.querySelector('.nt-trend-line'); return e ? getComputedStyle(e).stroke : ''; })() }); })()"
 Assert ($r5.today -eq '110.0 KB') '今日合计 = 110.0 KB（实际 ' + $r5.today + '）'
-Assert ($r5.month -eq '3.5 MB') '本月合计 = 3.5 MB（实际 ' + $r5.month + '）'
+Assert ($r5.range -eq '3.5 MB') '区间合计 = 3.5 MB（实际 ' + $r5.range + '）'
+Assert ($r5.rangeSub -match '近 30 天') "区间副标题默认近 30 天（实际 '$($r5.rangeSub)'）"
 Assert ($r5.dayBars -eq 30) '近 30 天渲染 30 根柱（实际 ' + $r5.dayBars + '）'
 Assert ($r5.monthBars -eq 12) '近 12 个月渲染 12 根柱'
 Assert ($r5.histHidden -eq $true) '有数据时历史空状态隐藏'
@@ -269,9 +272,9 @@ Assert ($r6.hintText -ne '' -and $r6.hintText -notmatch 'settings\.hotkeySetHint
 Assert ($r6.alertHintText -ne '' -and $r6.alertHintText -notmatch 'net\.alertHint') '告警说明文案已渲染（不是 key 原文）'
 
 # ---- 6. 今日必须在本月左侧且同排（2.2.2） ----
-$r7 = Exec "(function(){ var t=document.getElementById('netToday').getBoundingClientRect(); var m=document.getElementById('netMonth').getBoundingClientRect(); return JSON.stringify({ tl: t.left, tt: t.top, ml: m.left, mt: m.top }); })()"
-Assert ([double]$r7.tl -lt [double]$r7.ml) "今日在本月左侧（今日左 $($r7.tl) / 本月左 $($r7.ml)）"
-Assert ([math]::Abs([double]$r7.tt - [double]$r7.mt) -lt 1) "今日与本月同一排（top $($r7.tt) / $($r7.mt)）"
+$r7 = Exec "(function(){ var t=document.getElementById('netToday').getBoundingClientRect(); var m=document.getElementById('netRange').getBoundingClientRect(); return JSON.stringify({ tl: t.left, tt: t.top, ml: m.left, mt: m.top }); })()"
+Assert ([double]$r7.tl -lt [double]$r7.ml) "今日在区间左侧（今日左 $($r7.tl) / 区间左 $($r7.ml)）"
+Assert ([math]::Abs([double]$r7.tt - [double]$r7.mt) -lt 1) "今日与区间同一排（top $($r7.tt) / $($r7.mt)）"
 
 # ---- 7. 批次 A（2.2.6）：连接视图过滤与搜索 + 四层口径表 ----
 $null = Exec @'
@@ -477,6 +480,58 @@ Assert ($r16.hint -match '白名单') '说明文案已渲染（不是 key 原文
 $r17 = Exec "(function(){ setLanguage('ja-JP'); var t1=document.querySelector('[data-i18n=""settings.webhook""]').textContent.trim(); setLanguage('zh-CN'); return JSON.stringify({ ja: t1 }); })()"
 Assert ($r17.ja -eq '通知（webhook）') "webhook 卡标题跟随语言切换（实际 '$($r17.ja)'）"
 $null = Exec "document.querySelector('button.nav-item[data-page=""network""]').click(); true"
+
+# ---- 11. 批次 G（2.2.15）：统计区间日历 ----
+Pump 200
+$r18 = Exec @"
+(function(){
+  var btn = document.getElementById('netRangeBtn');
+  btn.click();
+  var box = document.getElementById('netCal');
+  var r = box.getBoundingClientRect();
+  var grid = document.getElementById('netCalGrid');
+  var days = grid.querySelectorAll('[data-day]').length;
+  return JSON.stringify({ open: !box.hidden, w: r.width, h: r.height, right: r.right, bottom: r.bottom,
+    vw: window.innerWidth, vh: window.innerHeight, days: days,
+    applyText: document.getElementById('netCalApply').textContent.trim(),
+    stateText: document.getElementById('netAgentState').textContent });
+})()
+"@
+Assert ($r18.open -eq $true) '点「选择区间」打开日历浮层'
+Assert ([double]$r18.w -gt 200 -and [double]$r18.h -gt 150) "日历有实际尺寸（$($r18.w)x$($r18.h)）"
+Assert ([double]$r18.right -le ([double]$r18.vw + 1) -and [double]$r18.bottom -le ([double]$r18.vh + 1)) "日历不溢出视口（$($r18.right)/$($r18.vw) · $($r18.bottom)/$($r18.vh)）"
+Assert ($r18.days -ge 28) "日历渲染当月日期（$($r18.days) 天）"
+Assert ($r18.applyText -eq '应用') '应用按钮文案已渲染'
+Assert ($r18.stateText -match '后台累计未开启') "后台累计状态行默认文案（实际 '$($r18.stateText)'）"
+
+$r19 = Exec @"
+(function(){
+  var grid = document.getElementById('netCalGrid');
+  var list = function(){ return Array.prototype.slice.call(grid.querySelectorAll('[data-day]')); };
+  if (list().length < 5) return JSON.stringify({ ok: false });
+  list()[1].click();
+  list()[4].click();
+  var tip = document.getElementById('netCalTip').textContent;
+  document.getElementById('netCalApply').click();
+  return JSON.stringify({ ok: true, tip: tip, hidden: document.getElementById('netCal').hidden });
+})()
+"@
+Pump 250
+$sentRange = ($script:UiMsgs | Where-Object { $_ -match 'netRange' }).Count -gt 0
+Assert ($r19.hidden -eq $true) '选完起止并应用后日历关闭' '应用后日历没有关闭'
+Assert $sentRange '应用区间后已发送 saveSettings(netRange)' ('没有收到 netRange 命令；最近消息: ' + (($script:UiMsgs | Select-Object -Last 1) -join ''))
+
+$r20 = Exec @"
+(function(){
+  document.getElementById('netRangeBtn').click();
+  var q = document.querySelector('#netCalQuick [data-mode="last7"]');
+  if (q) q.click();
+  return JSON.stringify({ hidden: document.getElementById('netCal').hidden });
+})()
+"@
+Pump 250
+$sentLast7 = ($script:UiMsgs | Where-Object { $_ -match 'last7' }).Count -gt 0
+Assert ($r20.hidden -eq $true -and $sentLast7) '快捷项「近 7 天」直接提交并关闭' ('quick 未提交: hidden=' + $r20.hidden + ' sent=' + $sentLast7)
 
 if ($fail -eq 0) { Ok '网络页真 WebView2 自证全部通过' } else { Write-Host "失败 $fail 项" -ForegroundColor Red }
 try { $form.Dispose() } catch { }

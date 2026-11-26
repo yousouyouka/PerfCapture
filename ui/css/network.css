@@ -47,9 +47,10 @@
   padding: 0.7rem 0.9rem;
 }
 /* 2.2.2：今日必须在本月左侧且同一排。
-   DOM 顺序是 下行/上行/累计/今日/本月，显式定位让第二行固定为「今日 | 本月」。 */
+   DOM 顺序是 下行/上行/累计/今日/区间/（接口筛选，2.2.15-H），显式定位让第二行固定。 */
 .net-total-cell.is-today { grid-column: 1; }
-.net-total-cell.is-month { grid-column: 2; }
+.net-total-cell.is-range { grid-column: 2; position: relative; }
+.net-total-cell.is-filter { grid-column: 3; }
 .net-total-cell .nt-label {
   font-size: 0.62rem; color: var(--muted);
   display: block; margin-bottom: 0.2rem;
@@ -60,6 +61,49 @@
 }
 .net-total-cell.is-recv .nt-big { color: var(--accent); }
 .net-total-cell.is-sent .nt-big { color: var(--good); }
+
+/* 统计区间（2.2.15 · G）：副标题 + 选择按钮 + 日历浮层 */
+.nt-range-sub { display: block; font-size: 0.6rem; color: var(--faint); margin-top: 0.1rem; }
+.nt-range-btn {
+  margin-top: 0.25rem; border: 1px solid var(--line); background: var(--tile); color: var(--muted);
+  font: inherit; font-size: 0.62rem; line-height: 1.4; padding: 0.12rem 0.45rem;
+  border-radius: 8px; cursor: pointer;
+}
+.nt-range-btn:hover { color: var(--text); border-color: var(--line-strong); }
+.nt-cal {
+  position: absolute; z-index: 30; top: calc(100% + 0.35rem); left: 0;
+  width: 15.5rem; padding: 0.55rem;
+  background: var(--card-solid, var(--card)); border: 1px solid var(--line-strong);
+  border-radius: 12px; box-shadow: var(--shadow-hover);
+  display: flex; flex-direction: column; gap: 0.35rem;
+}
+.nt-cal-head { display: flex; align-items: center; justify-content: space-between; }
+.nt-cal-title { font-size: 0.7rem; color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.nt-cal-nav {
+  border: 0; background: transparent; color: var(--muted); font: inherit;
+  font-size: 0.9rem; line-height: 1; padding: 0.1rem 0.35rem; border-radius: 6px; cursor: pointer;
+}
+.nt-cal-nav:hover { color: var(--text); background: var(--tile); }
+.nt-cal-week, .nt-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.nt-cal-week span { text-align: center; font-size: 0.58rem; color: var(--faint); }
+.nt-cal-day {
+  border: 0; background: transparent; color: var(--text); font: inherit;
+  font-size: 0.62rem; line-height: 1.6; border-radius: 5px; cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.nt-cal-day:hover { background: var(--tile); }
+.nt-cal-day.is-empty { visibility: hidden; }
+.nt-cal-day.is-in { background: var(--accent-soft); color: var(--accent); }
+.nt-cal-day.is-end { background: var(--accent); color: #fff; }
+.nt-cal-day[disabled] { color: var(--faint); cursor: default; }
+.nt-cal-quick { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.nt-cal-quick button {
+  border: 1px solid var(--line); background: var(--tile); color: var(--muted);
+  font: inherit; font-size: 0.6rem; padding: 0.1rem 0.35rem; border-radius: 6px; cursor: pointer;
+}
+.nt-cal-quick button:hover { color: var(--text); border-color: var(--line-strong); }
+.nt-cal-foot { display: flex; align-items: center; gap: 0.35rem; justify-content: flex-end; }
+.nt-cal-tip { flex: 1 1 auto; font-size: 0.58rem; color: var(--faint); }
 
 /* 接口卡列表 */
 .net-ifs {

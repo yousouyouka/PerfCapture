@@ -497,54 +497,167 @@ function Flush-NetStats {
 }
 
 # ---------- 汇总快照（下发界面） ----------
-function Get-NetDaySum([string]$DayKey) {
-    # 注意：PowerShell 变量名大小写不敏感——参数与局部变量不能用 $Day/$day 这种只差大小写的组合，
-    # 否则赋值会覆盖参数本身（2.2.1 自检抓出的真实 bug：今日/本月永远算出 0）。
-    $r = 0.0; $s = 0.0
-    $dayNode = $script:NetDays[$DayKey]
-    if ($dayNode) {
-        foreach ($idx in $dayNode.Keys) {
-            $kind = if ($script:NetMeta.ContainsKey($idx)) { $script:NetMeta[$idx].kind } else { 'other' }
-            if (-not (Test-NetScopeInterface $kind)) { continue }
-            $r += [double]$dayNode[$idx].r
-            $s += [double]$dayNode[$idx].s
+# 统计区间（2.2.15 · G）：配置 netRange 是唯一来源；custom 越界/顺序颠倒/超 365 天 → 回退近 30 天。
+function Get-NetRangeBounds {
+    $mode = 'last30'; $from = ''; $to = ''
+    try {
+        $mode = [string]$script:Cfg.netRange.mode
+        $from = [string]$script:Cfg.netRange.from
+        $to = [string]$script:Cfg.netRange.to
+    } catch { }
+    if ($mode -notin @('last7', 'last30', 'thisMonth', 'last90', 'custom')) { $mode = 'last30' }
+    $today = (Get-Date).Date
+    $todayKey = $today.ToString('yyyy-MM-dd')
+    switch ($mode) {
+        'last7'     { $from = $today.AddDays(-6).ToString('yyyy-MM-dd'); $to = $todayKey }
+        'last90'    { $from = $today.AddDays(-89).ToString('yyyy-MM-dd'); $to = $todayKey }
+        'thisMonth' { $from = (Get-Date -Day 1).Date.ToString('yyyy-MM-dd'); $to = $todayKey }
+        'custom' {
+            $ok = $false
+            try {
+                $d1 = [datetime]::ParseExact($from, 'yyyy-MM-dd', $null)
+                $d2 = [datetime]::ParseExact($to, 'yyyy-MM-dd', $null)
+                $ok = ($d1 -le $d2) -and ($d2 -le $today) -and (($d2 - $d1).Days -le 365)
+            } catch { }
+            if (-not $ok) {
+                Write-AppLog ('统计区间非法（' + $from + ' → ' + $to + '），已回退近 30 天') 'WARN'
+                $mode = 'last30'
+                $from = $today.AddDays(-29).ToString('yyyy-MM-dd'); $to = $todayKey
+            }
+        }
+        default {
+            $mode = 'last30'
+            $from = $today.AddDays(-29).ToString('yyyy-MM-dd'); $to = $todayKey
         }
     }
-    if ($DayKey -eq $script:NetDayKey -and $script:NetDayAcc.Count -gt 0) {
-        foreach ($idx in $script:NetDayAcc.Keys) {
-            $kind = if ($script:NetMeta.ContainsKey($idx)) { $script:NetMeta[$idx].kind } else { 'other' }
-            if (-not (Test-NetScopeInterface $kind)) { continue }
-            $r += [double]$script:NetDayAcc[$idx].r
-            $s += [double]$script:NetDayAcc[$idx].s
-        }
-    }
-    return @{ recv = [math]::Round($r, 0); sent = [math]::Round($s, 0) }
+    return @{ mode = $mode; from = $from; to = $to }
 }
 
-# 某月合计 = 仍在日明细里的天 + 过期折进来的月汇总（2.2.14 批次 D）
-function Get-NetMonthSum([string]$MonthKey) {
-    $r = 0.0; $s = 0.0
-    foreach ($k in $script:NetDays.Keys) {
-        if (-not $k.StartsWith($MonthKey)) { continue }
-        $d = Get-NetDaySum $k
-        $r += [double]$d.recv
-        $s += [double]$d.sent
-    }
-    if ($script:NetMonths.ContainsKey($MonthKey)) {
-        foreach ($idx in $script:NetMonths[$MonthKey].Keys) {
-            $kind = if ($script:NetMeta.ContainsKey($idx)) { $script:NetMeta[$idx].kind } else { 'other' }
-            if (-not (Test-NetScopeInterface $kind)) { continue }
-            $r += [double]$script:NetMonths[$MonthKey][$idx].r
-            $s += [double]$script:NetMonths[$MonthKey][$idx].s
+# 区间聚合（2.2.15 · G）：唯一的求和口径，Get-NetDaySum / Get-NetMonthSum 都走这里。
+# 规则：只累加有日明细的天；某月整月都在区间内且有月汇总 → 用月汇总精确补齐；其余标 partial，不按天数折算。
+function Get-NetAggregate {
+    param([string]$From, [string]$To, [string]$IfName = '')
+    $filterIdx = 0
+    $effName = ''
+    if ($IfName) {
+        foreach ($k in $script:NetMeta.Keys) {
+            if ([string]$script:NetMeta[$k].name -eq $IfName) { $filterIdx = [int]$k; $effName = $IfName; break }
         }
     }
-    return @{ recv = [math]::Round($r, 0); sent = [math]::Round($s, 0) }
+    $zero = @{ recv = 0; sent = 0; partial = $true; daysCovered = 0; firstDetail = ''; ifIndex = $filterIdx; ifName = $effName }
+    try {
+        $startDate = [datetime]::ParseExact($From, 'yyyy-MM-dd', $null)
+        $endDate = [datetime]::ParseExact($To, 'yyyy-MM-dd', $null)
+    } catch { return $zero }
+    if ($endDate -lt $startDate) { return $zero }
+    $r = 0.0; $s = 0.0
+    $daysCovered = 0
+    $firstDetail = ''
+    $missingMonths = @{}
+    $cur = $startDate
+    $guard = 0
+    while ($cur -le $endDate -and $guard -lt 400) {
+        $guard++
+        $key = $cur.ToString('yyyy-MM-dd')
+        $has = $false
+        $node = $script:NetDays[$key]
+        if ($node) {
+            foreach ($idx in $node.Keys) {
+                if ($filterIdx -gt 0 -and $idx -ne $filterIdx) { continue }
+                if ($filterIdx -le 0) {
+                    $kind = if ($script:NetMeta.ContainsKey($idx)) { $script:NetMeta[$idx].kind } else { 'other' }
+                    if (-not (Test-NetScopeInterface $kind)) { continue }
+                }
+                $r += [double]$node[$idx].r
+                $s += [double]$node[$idx].s
+                $has = $true
+            }
+        }
+        if ($key -eq $script:NetDayKey -and $script:NetDayAcc.Count -gt 0) {
+            foreach ($idx in $script:NetDayAcc.Keys) {
+                if ($filterIdx -gt 0 -and $idx -ne $filterIdx) { continue }
+                if ($filterIdx -le 0) {
+                    $kind = if ($script:NetMeta.ContainsKey($idx)) { $script:NetMeta[$idx].kind } else { 'other' }
+                    if (-not (Test-NetScopeInterface $kind)) { continue }
+                }
+                $r += [double]$script:NetDayAcc[$idx].r
+                $s += [double]$script:NetDayAcc[$idx].s
+                $has = $true
+            }
+        }
+        if ($has) {
+            $daysCovered++
+            if (-not $firstDetail) { $firstDetail = $key }
+        } else {
+            $missingMonths[$key.Substring(0, 7)] = $true
+        }
+        $cur = $cur.AddDays(1)
+    }
+    # 月汇总补齐：只有「整月都落在区间内」且确实有该月汇总时才用；否则如实 partial
+    $partial = $false
+    foreach ($mk in @($missingMonths.Keys)) {
+        $mStart = $null
+        try { $mStart = [datetime]::ParseExact($mk + '-01', 'yyyy-MM-dd', $null) } catch { }
+        if (-not $mStart) { $partial = $true; continue }
+        $mEnd = $mStart.AddMonths(1).AddDays(-1)
+        if ($mStart -ge $startDate -and $mEnd -le $endDate -and $script:NetMonths.ContainsKey($mk)) {
+            foreach ($idx in $script:NetMonths[$mk].Keys) {
+                if ($filterIdx -gt 0 -and $idx -ne $filterIdx) { continue }
+                if ($filterIdx -le 0) {
+                    $kind = if ($script:NetMeta.ContainsKey($idx)) { $script:NetMeta[$idx].kind } else { 'other' }
+                    if (-not (Test-NetScopeInterface $kind)) { continue }
+                }
+                $r += [double]$script:NetMonths[$mk][$idx].r
+                $s += [double]$script:NetMonths[$mk][$idx].s
+            }
+        } else {
+            $partial = $true
+        }
+    }
+    return @{
+        recv        = [math]::Round($r, 0)
+        sent        = [math]::Round($s, 0)
+        partial     = $partial
+        daysCovered = $daysCovered
+        firstDetail = $firstDetail
+        ifIndex     = $filterIdx
+        ifName      = $effName
+    }
+}
+
+# 兼容签名：单日 = 区间聚合的一天（内部统一走 Get-NetAggregate）
+function Get-NetDaySum([string]$DayKey, [int]$IfIndex = 0) {
+    # 注意：PowerShell 变量名大小写不敏感——参数与局部变量不能用 $Day/$day 这种只差大小写的组合，
+    # 否则赋值会覆盖参数本身（2.2.1 自检抓出的真实 bug：今日/本月永远算出 0）。
+    $ifName = ''
+    if ($IfIndex -gt 0 -and $script:NetMeta.ContainsKey($IfIndex)) { $ifName = [string]$script:NetMeta[$IfIndex].name }
+    $agg = Get-NetAggregate $DayKey $DayKey $ifName
+    return @{ recv = $agg.recv; sent = $agg.sent }
+}
+
+# 某月合计：1 日到月底（当月截到今天），同样走 Get-NetAggregate
+function Get-NetMonthSum([string]$MonthKey, [int]$IfIndex = 0) {
+    $first = $MonthKey + '-01'
+    try { $d1 = [datetime]::ParseExact($first, 'yyyy-MM-dd', $null) } catch { return @{ recv = 0; sent = 0 } }
+    $lastDate = $d1.AddMonths(1).AddDays(-1)
+    $today = (Get-Date).Date
+    if ($lastDate -gt $today) { $lastDate = $today }
+    if ($lastDate -lt $d1) { return @{ recv = 0; sent = 0 } }
+    $ifName = ''
+    if ($IfIndex -gt 0 -and $script:NetMeta.ContainsKey($IfIndex)) { $ifName = [string]$script:NetMeta[$IfIndex].name }
+    $agg = Get-NetAggregate $d1.ToString('yyyy-MM-dd') $lastDate.ToString('yyyy-MM-dd') $ifName
+    return @{ recv = $agg.recv; sent = $agg.sent }
 }
 
 function Get-NetTotalsSnapshot {
-    $today = Get-NetDaySum $script:NetDayKey
+    # 区间 / 接口筛选 / 后台状态（2.2.15）：三者都以宿主配置为准，前端只渲染
+    $ifSaved = ''
+    try { $ifSaved = [string]$script:Cfg.netIfFilter } catch { }
+    $bounds = Get-NetRangeBounds
+    $agg = Get-NetAggregate $bounds.from $bounds.to $ifSaved
+    $today = Get-NetDaySum $script:NetDayKey $agg.ifIndex
     $monthKey = (Get-Date).ToString('yyyy-MM')
-    $month = Get-NetMonthSum $monthKey
+    $month = Get-NetMonthSum $monthKey $agg.ifIndex
     # 近 30 天（含今天未完的这一天）与近 12 个月；今天/本月已含未落盘增量
     $daysArr = New-Object System.Collections.Generic.List[object]
     for ($i = 29; $i -ge 0; $i--) {
@@ -599,6 +712,18 @@ function Get-NetTotalsSnapshot {
         ifDays= $ifDays
         meta  = $metaOut
         scope = Get-NetTotalScope
+        range = @{
+            mode        = $bounds.mode
+            from        = $bounds.from
+            to          = $bounds.to
+            recv        = $agg.recv
+            sent        = $agg.sent
+            partial     = $agg.partial
+            daysCovered = $agg.daysCovered
+        }
+        ifFilter      = $agg.ifName
+        ifFilterSaved = $ifSaved
+        agent         = $(if (Get-Command Get-NetAgentStatus -ErrorAction SilentlyContinue) { Get-NetAgentStatus } else { $null })
     }
 }
 

@@ -576,9 +576,31 @@
             <span class="nt-label"><span data-i18n="net.today">今日</span><em class="nt-src">L1</em></span>
             <span class="nt-big" id="netToday">—</span>
           </div>
-          <div class="net-total-cell is-month">
-            <span class="nt-label"><span data-i18n="net.month">本月</span><em class="nt-src">L1</em></span>
-            <span class="nt-big" id="netMonth">—</span>
+          <div class="net-total-cell is-range">
+            <span class="nt-label"><span data-i18n="net.range">区间</span><em class="nt-src">L1</em></span>
+            <span class="nt-big" id="netRange">—</span>
+            <span class="nt-range-sub" id="netRangeSub">近 30 天</span>
+            <button type="button" class="nt-range-btn" id="netRangeBtn" data-i18n="net.rangePick">选择区间</button>
+            <div class="nt-cal" id="netCal" hidden>
+              <div class="nt-cal-head">
+                <button type="button" class="nt-cal-nav" id="netCalPrev" aria-label="prev">‹</button>
+                <span class="nt-cal-title" id="netCalTitle"></span>
+                <button type="button" class="nt-cal-nav" id="netCalNext" aria-label="next">›</button>
+              </div>
+              <div class="nt-cal-week" id="netCalWeek"></div>
+              <div class="nt-cal-grid" id="netCalGrid"></div>
+              <div class="nt-cal-quick" id="netCalQuick">
+                <button type="button" data-mode="last7" data-i18n="net.rangeLast7">近 7 天</button>
+                <button type="button" data-mode="last30" data-i18n="net.rangeLast30">近 30 天</button>
+                <button type="button" data-mode="thisMonth" data-i18n="net.rangeThisMonth">本月</button>
+                <button type="button" data-mode="last90" data-i18n="net.rangeLast90">近 90 天</button>
+              </div>
+              <div class="nt-cal-foot">
+                <span class="nt-cal-tip" id="netCalTip"></span>
+                <button type="button" class="nt-export-btn" id="netCalCancel" data-i18n="net.rangeCancel">取消</button>
+                <button type="button" class="nt-export-btn" id="netCalApply" data-i18n="net.rangeApply">应用</button>
+              </div>
+            </div>
           </div>
         </div>
 

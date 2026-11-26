@@ -50,7 +50,9 @@ class FakeEl {
 }
 const ids = {};
 ['netState', 'netStateText', 'netTotalRecv', 'netTotalSent', 'netTotalAcc', 'netTotalScope', 'netIfs', 'netEmpty',
- 'netToday', 'netMonth', 'netBarsDays', 'netBarsMonths', 'netHistEmpty',
+ 'netToday', 'netRange', 'netRangeSub', 'netRangeBtn', 'netCal', 'netCalTitle', 'netCalWeek', 'netCalGrid',
+ 'netCalQuick', 'netCalTip', 'netCalApply', 'netCalCancel', 'netCalPrev', 'netCalNext',
+ 'netBarsDays', 'netBarsMonths', 'netHistEmpty',
  'netPktmon', 'netPktmonCmd1', 'netPktmonCmd2', 'netPktmonCmd3', 'netPktmonCmd4', 'netPktmonNote',
  'netExportCsv', 'netExportJson', 'netExportNote',
  'netAlertIfRows', 'netAlertReset', 'netAlertResetNote',
@@ -178,11 +180,33 @@ const totals1 = {
     '2026-11-22': { '5': { r: 1024, s: 100 }, '20': { r: 2048, s: 200 } },
     '2026-11-23': { '5': { r: 4096, s: 400 } }
   },
-  meta: { '5': { name: 'WLAN', kind: 'wifi' }, '20': { name: '以太网', kind: 'ethernet' } }
+  meta: { '5': { name: 'WLAN', kind: 'wifi' }, '20': { name: '以太网', kind: 'ethernet' } },
+  range: { mode: 'last30', from: '2026-10-25', to: '2026-11-23', recv: 1024 * 1024 * 3, sent: 1024 * 1024 * 0.5, partial: false, daysCovered: 30 },
+  agent: { enabled: false, running: false, ageSec: 0, pid: 0, error: '' }
 };
 P.handle({ type: 'netTotals', totals: totals1 });
 ok(ids.netToday.textContent === '110.0 KB', '今日 = 收+发合计（100K+10K → 110.0 KB）', '实际 ' + ids.netToday.textContent);
-ok(ids.netMonth.textContent === '3.5 MB', '本月 = 3.0M + 0.5M → 3.5 MB', '实际 ' + ids.netMonth.textContent);
+ok(ids.netRange.textContent === '3.5 MB', '区间 = range 收+发合计（3.0M + 0.5M → 3.5 MB）', '实际 ' + ids.netRange.textContent);
+ok(ids.netRangeSub.textContent.indexOf('近 30 天') >= 0, '区间副标题默认近 30 天', '实际 ' + ids.netRangeSub.textContent);
+
+/* ---- 2.2.15 · G：区间渲染与选择校验 ---- */
+P.handle({ type: 'netTotals', totals: Object.assign({}, totals1, {
+  range: { mode: 'custom', from: '2026-01-01', to: '2026-03-31', recv: 1024, sent: 0, partial: true, daysCovered: 40 }
+}) });
+ok(ids.netRange.textContent === '1.0 KB', '自定义区间数字来自 netTotals.range', '实际 ' + ids.netRange.textContent);
+ok(ids.netRangeSub.textContent.indexOf('2026-01-01 → 2026-03-31') >= 0, '自定义区间副标题显示起止', '实际 ' + ids.netRangeSub.textContent);
+ok(ids.netRangeSub.textContent.indexOf('部分数据') >= 0, 'partial 时副标题如实标注', '实际 ' + ids.netRangeSub.textContent);
+let sel = null;
+ok(P.applyRange('2026-01-01', '2026-01-31', (r) => { sel = r; }) === true && sel.mode === 'custom' && sel.from === '2026-01-01',
+  '合法区间交给宿主保存');
+ok(P.applyRange('2024-01-01', '2026-01-01', () => { }) === false, '跨度超过 365 天拒绝');
+ok(P.applyRange('2026-03-01', '2026-02-01', () => { }) === false, '起点晚于终点拒绝');
+let modeSel = null;
+P.applyRangeMode('last7', (r) => { modeSel = r; });
+ok(!!modeSel && modeSel.mode === 'last7' && modeSel.from === '', '快捷项按 mode 提交');
+ok(P.rangeLabel({ mode: 'last90' }) === '近 90 天', '快捷项标签文案');
+P.setRange({ mode: 'last30', from: '', to: '' });
+P.handle({ type: 'netTotals', totals: totals1 });
 ok(ids.netBarsDays.children.filter((c) => c.className === 'nt-bar-col').length === 30,
   '近 30 天 30 根柱（实际 ' + ids.netBarsDays.children.filter((c) => c.className === 'nt-bar-col').length + '）');
 ok(ids.netBarsMonths.children.filter((c) => c.className === 'nt-bar-col').length === 12, '近 12 个月 12 根柱');
@@ -270,14 +294,15 @@ P.handle({ type: 'netTotals', totals: totals1 });
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'ui', 'js', 'bridge.js'), 'utf8'), ctx, { filename: 'bridge.js' });
 ok(typeof ctx.handleMessage === 'function', 'bridge.js 的 handleMessage 已加载');
 ids.netToday.textContent = '—';
-ids.netMonth.textContent = '—';
+ids.netRange.textContent = '—';
 ctx.handleMessage({ type: 'netTotals', totals: {
   today: { recv: 1024, sent: 0 },
   month: { recv: 2048, sent: 0 },
+  range: { mode: 'last30', from: '2026-10-25', to: '2026-11-23', recv: 2048, sent: 0, partial: false, daysCovered: 1 },
   days: [], months: []
 } });
 ok(ids.netToday.textContent === '1.0 KB', 'bridge 转发 netTotals：今日不再是「—」', '实际 ' + ids.netToday.textContent);
-ok(ids.netMonth.textContent === '2.0 KB', 'bridge 转发 netTotals：本月不再是「—」', '实际 ' + ids.netMonth.textContent);
+ok(ids.netRange.textContent === '2.0 KB', 'bridge 转发 netTotals：区间不再是「—」', '实际 ' + ids.netRange.textContent);
 
 /* ---- 连接/会话视图 ---- */
 const conns = [

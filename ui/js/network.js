@@ -20,7 +20,9 @@
     /* 2.2.14 批次 B：合计口径 physical（默认） / all；只影响合计数字，不改每卡明细 */
     scope: 'physical',
     /* 2.2.15 · F2：后台累计代理状态（来自 netTotals.agent） */
-    agent: null
+    agent: null,
+    /* 2.2.15 · G：统计区间（宿主配置的镜像；数字仍以 netTotals.range 为准） */
+    range: { mode: 'last30', from: '', to: '' }
   };
 
   function $(id) { return document.getElementById(id); }
@@ -224,17 +226,13 @@
   function renderTotals(t) {
     if (!t) return;
     lastTotals = t;
-    const tv = $('netToday'), mv = $('netMonth');
+    const tv = $('netToday');
     const tSum = (t.today ? (t.today.recv || 0) + (t.today.sent || 0) : null);
-    const mSum = (t.month ? (t.month.recv || 0) + (t.month.sent || 0) : null);
     if (tv) {
       tv.textContent = fmtTotal(tSum);
       tv.title = (t.today ? '↓ ' + fmtTotal(t.today.recv) + ' · ↑ ' + fmtTotal(t.today.sent) : '');
     }
-    if (mv) {
-      mv.textContent = fmtTotal(mSum);
-      mv.title = (t.month ? '↓ ' + fmtTotal(t.month.recv) + ' · ↑ ' + fmtTotal(t.month.sent) : '');
-    }
+    renderRange();
     renderBars($('netBarsDays'), t.days, true);
     renderBars($('netBarsMonths'), t.months, false);
     state.agent = t.agent || null;
@@ -246,8 +244,7 @@
     if (he) he.hidden = any;
   }
 
-  /* 后台累计状态行（2.2.15 · F2）：未开启 / 运行中（心跳秒数）/ 已开启但代理失联 */
-  function renderAgentState() {
+  /* 后台累计状态行（2.2.15 · F2）：未开启 / 运行中（心跳秒数）/ 已开启但代理失联 */  function renderAgentState() {
     const node = $('netAgentState');
     if (!node) return;
     const a = state.agent;
@@ -268,6 +265,197 @@
     node.textContent = text;
     node.className = cls;
   }
+
+  /* ---- 自定义统计区间（2.2.15 · G）----
+     数字以宿主 netTotals.range 为准；选完区间只发 saveSettings，由宿主校验并回推，不做本地乐观更新。
+     区间不估算：宿主对「没有日明细且无法用整月补齐」的日期标 partial，界面如实标注。 */
+  const cal = { open: false, view: null, from: '', to: '' };
+
+  function pad2(n) { return (n < 10 ? '0' + n : String(n)); }
+  function dateKey(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function parseKey(s) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ''));
+    if (!m) return null;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return isNaN(d.getTime()) ? null : d;
+  }
+  function rangeLabel(r) {
+    const mode = (r && r.mode) ? String(r.mode) : 'last30';
+    if (mode === 'custom' && r.from && r.to) return String(r.from) + ' → ' + String(r.to);
+    if (mode === 'last7') return t('net.rangeLast7', '近 7 天');
+    if (mode === 'last90') return t('net.rangeLast90', '近 90 天');
+    if (mode === 'thisMonth') return t('net.rangeThisMonth', '本月');
+    return t('net.rangeLast30', '近 30 天');
+  }
+  function setRange(r) {
+    if (!r) return;
+    state.range = { mode: String(r.mode || 'last30'), from: String(r.from || ''), to: String(r.to || '') };
+    if (!cal.open) renderRange();
+  }
+  function renderRange() {
+    const data = lastTotals && lastTotals.range;
+    const rv = $('netRange'), sub = $('netRangeSub');
+    if (!data) {
+      if (rv) rv.textContent = '—';
+      if (sub) sub.textContent = rangeLabel(state.range);
+      return;
+    }
+    const sum = (data.recv || 0) + (data.sent || 0);
+    if (rv) {
+      rv.textContent = fmtTotal(sum);
+      rv.title = '↓ ' + fmtTotal(data.recv) + ' · ↑ ' + fmtTotal(data.sent);
+    }
+    let txt = rangeLabel(data);
+    if (data.partial) txt += ' · ' + t('net.rangePartial', '部分数据');
+    if (sub) {
+      sub.textContent = txt;
+      sub.title = data.partial ? t('net.rangePartialHint', '区间内有日期没有明细，只累加有数据的部分，不估算') : '';
+    }
+    state.range = { mode: data.mode || 'last30', from: data.from || '', to: data.to || '' };
+  }
+
+  function setCalTip(txt) {
+    const tip = $('netCalTip');
+    if (tip) tip.textContent = txt || '';
+  }
+  function calSpanDays() {
+    const d1 = parseKey(cal.from), d2 = parseKey(cal.to);
+    if (!d1 || !d2) return -1;
+    return Math.round((d2 - d1) / 86400000);
+  }
+  function updateCalFoot() {
+    if (!cal.from || !cal.to) { setCalTip(t('net.rangePickEnd', '再选结束日期')); return; }
+    const span = calSpanDays();
+    if (span < 0) { setCalTip(t('net.rangeInvalid', '请选择有效的起止日期')); return; }
+    if (span > 365) { setCalTip(t('net.rangeSpanLimit', '跨度不能超过 365 天')); return; }
+    setCalTip('');
+  }
+  function renderCal() {
+    const grid = $('netCalGrid'), title = $('netCalTitle'), week = $('netCalWeek');
+    if (!grid) return;
+    if (week && !week.firstChild) {
+      const wd = ['日', '一', '二', '三', '四', '五', '六'];
+      for (let i = 0; i < 7; i++) week.appendChild(el('span', '', t('net.calW' + i, wd[i])));
+    }
+    const view = cal.view || new Date();
+    if (title) title.textContent = view.getFullYear() + '-' + pad2(view.getMonth() + 1);
+    while (grid.firstChild) grid.removeChild(grid.firstChild);
+    const first = new Date(view.getFullYear(), view.getMonth(), 1);
+    const pad = first.getDay();
+    const days = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    for (let i = 0; i < pad; i++) grid.appendChild(el('button', 'nt-cal-day is-empty', ''));
+    for (let d = 1; d <= days; d++) {
+      const cur = new Date(view.getFullYear(), view.getMonth(), d);
+      const key = dateKey(cur);
+      const b = el('button', 'nt-cal-day', String(d));
+      b.type = 'button';
+      b.setAttribute('data-day', key);
+      if (cur > today) b.disabled = true;
+      if (cal.from && cal.to && key >= cal.from && key <= cal.to) b.className += ' is-in';
+      if (key === cal.from || key === cal.to) b.className += ' is-end';
+      grid.appendChild(b);
+    }
+    updateCalFoot();
+  }
+  function openCal() {
+    const box = $('netCal');
+    if (!box) return;
+    cal.open = true;
+    const ref = parseKey(state.range.to) || new Date();
+    cal.view = new Date(ref.getFullYear(), ref.getMonth(), 1);
+    if (state.range.mode === 'custom') { cal.from = state.range.from; cal.to = state.range.to; }
+    else { cal.from = ''; cal.to = ''; }
+    renderCal();
+    box.hidden = false;
+    /* 视口边界翻转：右侧放不下就贴右，底部放不下就向上展开 */
+    try {
+      const r = box.getBoundingClientRect();
+      box.style.left = '';
+      box.style.right = '';
+      box.style.top = '';
+      box.style.bottom = '';
+      if (r.right > (window.innerWidth || 99999)) { box.style.left = 'auto'; box.style.right = '0'; }
+      if (r.bottom > (window.innerHeight || 99999)) { box.style.top = 'auto'; box.style.bottom = 'calc(100% + 0.35rem)'; }
+    } catch (e) { }
+  }
+  function closeCal() {
+    const box = $('netCal');
+    cal.open = false;
+    setCalTip('');
+    if (box) box.hidden = true;
+  }
+  function shiftCal(delta) {
+    const v = cal.view || new Date();
+    const next = new Date(v.getFullYear(), v.getMonth() + delta, 1);
+    const now = new Date();
+    if (next > new Date(now.getFullYear(), now.getMonth(), 1)) return;
+    cal.view = next;
+    renderCal();
+  }
+  function onCalDayClick(ev) {
+    const b = ev && ev.target;
+    const key = b && b.getAttribute ? b.getAttribute('data-day') : '';
+    if (!key) return;
+    if (!cal.from || (cal.from && cal.to)) { cal.from = key; cal.to = ''; }
+    else if (key < cal.from) { cal.from = key; }
+    else { cal.to = key; }
+    renderCal();
+  }
+  /* sink 仅供探针注入；真实路径发 saveSettings 由宿主校验落盘 */
+  function applyRange(from, to, sink) {
+    const d1 = parseKey(from), d2 = parseKey(to);
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    if (!d1 || !d2 || d1 > d2) { setCalTip(t('net.rangeInvalid', '请选择有效的起止日期')); return false; }
+    if (d2 > today) { setCalTip(t('net.rangeFuture', '结束日期不能晚于今天')); return false; }
+    if (Math.round((d2 - d1) / 86400000) > 365) { setCalTip(t('net.rangeSpanLimit', '跨度不能超过 365 天')); return false; }
+    if (typeof sink === 'function') { sink({ mode: 'custom', from: from, to: to }); return true; }
+    send({ cmd: 'saveSettings', settings: { netRange: { mode: 'custom', from: from, to: to } } });
+    closeCal();
+    return true;
+  }
+  function applyRangeMode(mode, sink) {
+    const m = ['last7', 'last30', 'thisMonth', 'last90'].indexOf(String(mode)) >= 0 ? String(mode) : 'last30';
+    if (typeof sink === 'function') { sink({ mode: m, from: '', to: '' }); return true; }
+    send({ cmd: 'saveSettings', settings: { netRange: { mode: m, from: '', to: '' } } });
+    closeCal();
+    return true;
+  }
+  function initRangeTools() {
+    const btn = $('netRangeBtn'), box = $('netCal');
+    if (btn && btn.addEventListener) {
+      btn.addEventListener('click', (ev) => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (box && box.hidden) openCal(); else closeCal();
+      });
+    }
+    if ($('netCalPrev') && $('netCalPrev').addEventListener) $('netCalPrev').addEventListener('click', () => shiftCal(-1));
+    if ($('netCalNext') && $('netCalNext').addEventListener) $('netCalNext').addEventListener('click', () => shiftCal(1));
+    const grid = $('netCalGrid');
+    if (grid && grid.addEventListener) grid.addEventListener('click', onCalDayClick);
+    const quick = $('netCalQuick');
+    if (quick && quick.addEventListener) {
+      quick.addEventListener('click', (ev) => {
+        const b = ev && ev.target;
+        const mode = b && b.getAttribute ? b.getAttribute('data-mode') : '';
+        if (mode) applyRangeMode(mode);
+      });
+    }
+    if ($('netCalCancel') && $('netCalCancel').addEventListener) $('netCalCancel').addEventListener('click', closeCal);
+    if ($('netCalApply') && $('netCalApply').addEventListener) {
+      $('netCalApply').addEventListener('click', () => { if (cal.from && cal.to) applyRange(cal.from, cal.to); });
+    }
+    if (document.addEventListener) {
+      document.addEventListener('click', (ev) => {
+        if (!cal.open) return;
+        if (box && box.contains && box.contains(ev.target)) return;
+        if (btn && btn.contains && btn.contains(ev.target)) return;
+        closeCal();
+      });
+      document.addEventListener('keydown', (ev) => { if (ev && ev.key === 'Escape') closeCal(); });
+    }
+  }
+  initRangeTools();
 
   function renderBars(box, arr, isDays) {
     if (!box) return;
@@ -692,12 +880,14 @@
     setExportNote('');
     renderAlertIfRows(true);
     renderAgentState();
+    renderRange();
   }
 
   window.PerfNetwork = {
     handle: handle, refresh: refresh, state: state, applyConnFilters: applyConnFilters,
     exportRows: exportRows, buildCsv: buildCsv, buildJson: buildJson, doExport: doExport,
     setAlertIf: setAlertIf, alertIfValue: alertIfValue, copyPktmonCommand: copyPktmonCommand,
-    setScope: setScope, inScope: inScope
+    setScope: setScope, inScope: inScope,
+    setRange: setRange, rangeLabel: rangeLabel, applyRange: applyRange, applyRangeMode: applyRangeMode
   };
 })();

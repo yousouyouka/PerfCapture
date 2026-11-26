@@ -50,6 +50,8 @@ function handleMessage(msg) {
       if (keepEl) keepEl.value = (Number.isFinite(kd) && kd >= 30 && kd <= 3650) ? kd : 400;
       const bgEl = document.getElementById('chkNetBackground');
       if (bgEl) bgEl.checked = s.netBackground === true;
+      /* 2.2.15 · G：统计区间以宿主配置为准（netTotals.range 会再校正一次） */
+      if (window.PerfNetwork && window.PerfNetwork.setRange) window.PerfNetwork.setRange(s.netRange || { mode: 'last30', from: '', to: '' });
       /* 2.2.14 批次 B：合计口径以宿主配置为唯一事实来源；老配置缺键回落 physical */
       const scope = s.netTotalScope === 'all' ? 'all' : 'physical';
       const scopeEl = document.getElementById('netTotalScopeSel');

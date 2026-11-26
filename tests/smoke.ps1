@@ -1047,7 +1047,7 @@ foreach ($nid in 'netKeepDays', 'netAlertIfRows', 'netAlertReset', 'net.alertRes
 $iNet = $idx.IndexOf('js/network.js')
 $iMain = $idx.IndexOf('js/main.js')
 if ($iNet -lt 0 -or $iMain -lt 0 -or $iNet -gt $iMain) { Bad 'network.js 必须在 main.js 之前加载' }
-foreach ($nk in 'nav.network', 'net.title', 'net.stateOn', 'net.stateOff', 'net.totalRecv', 'net.totalSent', 'net.totals', 'net.kind.wifi', 'net.kind.virtual', 'net.status.Up', 'net.caliber', 'net.alertHint', 'net.today', 'net.month', 'net.histTitle', 'net.histDays', 'net.histMonths', 'net.histEmpty', 'settings.net', 'settings.netAlert', 'settings.netAlertHint', 'settings.netDay', 'settings.netMonth', 'settings.hotkeysHint2', 'net.connTitle', 'net.colProc', 'net.colRemote', 'net.colSvc', 'net.connEmpty', 'settings.netDns', 'settings.netDnsHint', 'net.exportCsv', 'net.exportJson', 'net.exportNoteEmpty', 'net.exportNoteDone', 'net.exportNoteFail', 'net.keepDays', 'net.alertIfTitle', 'net.alertIfHint', 'net.alertIfEmpty', 'net.alertReset', 'net.alertResetNote', 'net.alertResetHint', 'net.colIf', 'net.connIfUnknown', 'settings.webhook', 'settings.webhookHint', 'settings.webhookCapture', 'settings.webhookNet', 'settings.webhookOk', 'settings.webhookFail', 'net.bgToggle', 'net.bgOff', 'net.bgOn', 'net.bgStale', 'net.bgHint', 'capture.item.nettraffic', 'report.net.title', 'report.net.unable') {
+foreach ($nk in 'nav.network', 'net.title', 'net.stateOn', 'net.stateOff', 'net.totalRecv', 'net.totalSent', 'net.totals', 'net.kind.wifi', 'net.kind.virtual', 'net.status.Up', 'net.caliber', 'net.alertHint', 'net.today', 'net.month', 'net.histTitle', 'net.histDays', 'net.histMonths', 'net.histEmpty', 'settings.net', 'settings.netAlert', 'settings.netAlertHint', 'settings.netDay', 'settings.netMonth', 'settings.hotkeysHint2', 'net.connTitle', 'net.colProc', 'net.colRemote', 'net.colSvc', 'net.connEmpty', 'settings.netDns', 'settings.netDnsHint', 'net.exportCsv', 'net.exportJson', 'net.exportNoteEmpty', 'net.exportNoteDone', 'net.exportNoteFail', 'net.keepDays', 'net.alertIfTitle', 'net.alertIfHint', 'net.alertIfEmpty', 'net.alertReset', 'net.alertResetNote', 'net.alertResetHint', 'net.colIf', 'net.connIfUnknown', 'settings.webhook', 'settings.webhookHint', 'settings.webhookCapture', 'settings.webhookNet', 'settings.webhookOk', 'settings.webhookFail', 'net.bgToggle', 'net.bgOff', 'net.bgOn', 'net.bgStale', 'net.bgHint', 'net.range', 'net.rangePick', 'net.rangeLast7', 'net.rangeLast30', 'net.rangeThisMonth', 'net.rangeLast90', 'net.rangeApply', 'net.rangeSpanLimit', 'net.calW0', 'net.calW6', 'capture.item.nettraffic', 'report.net.title', 'report.net.unable') {
     $n2 = ([regex]::Matches($i18nText, [regex]::Escape("'" + $nk + "':"))).Count
     if ($n2 -lt 3) { Bad "i18n 缺 $nk（三语都要有，现仅 $n2 处）" }
 }
@@ -1321,6 +1321,17 @@ $setupCore = Get-Content (Join-Path $root 'build\setup-core.cs') -Raw -Encoding 
 if ($setupCore -notmatch 'PerfCapture-NetAgent') { Bad '卸载流程没有清理后台累计任务' }
 $packPs = Get-Content (Join-Path $root 'build\pack.ps1') -Raw -Encoding UTF8
 if ($packPs -notmatch [regex]::Escape('src\agent\net-agent.ps1')) { Bad '打包必需文件缺 net-agent.ps1' }
+
+# 2.2.15 批次 G：自定义统计区间
+if ($setPsBg -notmatch 'netRange\s*=\s*@\{') { Bad '配置默认值缺 netRange' }
+if ($setPsBg -notmatch [regex]::Escape("'netRange'")) { Bad '20-Settings.ps1 缺 netRange 校验/载入' }
+if ($capPs -notmatch [regex]::Escape("'netRange'")) { Bad 'saveSettings 白名单缺 netRange（区间不落盘）' }
+$netPsG = Get-Content (Join-Path $root 'src\app\36-NetMetrics.ps1') -Raw -Encoding UTF8
+foreach ($need in 'Get-NetRangeBounds', 'Get-NetAggregate', 'partial', 'daysCovered') {
+    if ($netPsG -notmatch [regex]::Escape($need)) { Bad "36-NetMetrics.ps1 缺 $need（区间聚合）" }
+}
+if ($idx -notmatch 'netRangeBtn' -or $idx -notmatch 'netCalGrid' -or $idx -notmatch 'netCalQuick') { Bad 'index.html 缺区间按钮/日历浮层' }
+if ($idx -match 'id="netMonth"') { Bad '「本月」格应已替换为「区间」格' }
 if ($setPsDef -notmatch 'CurrentVersion\\Run') { Bad '开机自启兜底缺 HKCU Run 写入' }
 if ($setPsDef -notmatch '--autostart') { Bad '开机自启命令行缺 --autostart' }
 if ($setPsDef -notmatch 'Register-ScheduledTask') { Bad '开机自启必须用计划任务（Run 只能普通权限，登录会被 UAC 拦住）' }
@@ -1338,8 +1349,8 @@ if ($netPs -notmatch 'function Restore-PerfWindowFromTray') { Bad '36-NetMetrics
 if ($idx -notmatch 'id="chkCloseToTray"') { Bad '设置页缺「关闭时缩小到托盘」开关' }
 if ($idx -notmatch 'id="chkAutoStart"') { Bad '设置页缺「开机自启」开关' }
 $iTodayCell = $idx.IndexOf('net-total-cell is-today')
-$iMonthCell = $idx.IndexOf('net-total-cell is-month')
-if ($iTodayCell -lt 0 -or $iMonthCell -lt 0 -or $iTodayCell -gt $iMonthCell) { Bad '网络汇总的「今日」必须在「本月」之前（同排左侧）' }
+$iRangeCell = $idx.IndexOf('net-total-cell is-range')
+if ($iTodayCell -lt 0 -or $iRangeCell -lt 0 -or $iTodayCell -gt $iRangeCell) { Bad '网络汇总的「今日」必须在「区间」之前（同排左侧）' }
 # 2.2.3：托盘还原不得再碰 ShowInTaskbar（重建句柄会闪回），改用 PcTrayWindow 扩展样式
 if ($mainPs -match '\.ShowInTaskbar\s*=') { Bad '90-Main.ps1 不应再给 ShowInTaskbar 赋值（会重建句柄导致托盘还原闪回）' }
 if ($mainPs -notmatch 'class PcTrayWindow') { Bad '90-Main.ps1 缺 PcTrayWindow（无句柄重建的托盘隐藏）' }

@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "app": "PerfCapture",
+  "channel": "stable",
+  "version": "2.2.26",
+  "date": "2026-11-29",
+  "serial": 122,
+  "notes": {
+    "zh": "发布 2.2.26",
+    "en": "See the release notes in the app (What's new).",
+    "ja": "アプリ内の更新情報をご覧ください。"
+  },
+  "assets": [
+    {
+      "kind": "setup",
+      "name": "PerfCapture-Setup-2.2.26.exe",
+      "size": 12488704,
+      "sha256": "3ee1d2b88053b1d0b4ec96c8c9b4d23b7bff30b58b0ad97656716d78ff90d0c1",
+      "urls": [
+        "https://raw.githubusercontent.com/yousouyouka/PerfCapture/updates/bin/PerfCapture-Setup-2.2.26.exe",
+        "https://ghproxy.net/https://github.com/yousouyouka/PerfCapture/releases/download/v2.2.26/PerfCapture-Setup-2.2.26.exe",
+        "https://github.com/yousouyouka/PerfCapture/releases/download/v2.2.26/PerfCapture-Setup-2.2.26.exe"
+      ]
+    },
+    {
+      "kind": "wrapper",
+      "name": "PerfCapture-Update-2.2.26.zip",
+      "size": 12465376,
+      "sha256": "421640e970cf52eb53ac3de335c7c48f6bf63023b93121a0303f72679962e8ae",
+      "urls": [
+        "https://cdn.jsdelivr.net/gh/yousouyouka/PerfCapture@updates/bin/PerfCapture-Update-2.2.26.zip",
+        "https://raw.githubusercontent.com/yousouyouka/PerfCapture/updates/bin/PerfCapture-Update-2.2.26.zip",
+        "https://ghproxy.net/https://github.com/yousouyouka/PerfCapture/releases/download/v2.2.26/PerfCapture-Update-2.2.26.zip",
+        "https://github.com/yousouyouka/PerfCapture/releases/download/v2.2.26/PerfCapture-Update-2.2.26.zip"
+      ],
+      "innerName": "PerfCapture-Setup-2.2.26.exe",
+      "innerSize": 12488704,
+      "innerSha256": "3ee1d2b88053b1d0b4ec96c8c9b4d23b7bff30b58b0ad97656716d78ff90d0c1"
+    },
+    {
+      "kind": "zip",
+      "name": "PerfCapture-2.2.26.zip",
+      "size": 12333748,
+      "sha256": "008943595d68b751b7c5dc89d1cf6bd3681e7441199271612d5d8f4d910a4f6c",
+      "urls": [
+        "https://cdn.jsdelivr.net/gh/yousouyouka/PerfCapture@updates/bin/PerfCapture-2.2.26.zip",
+        "https://raw.githubusercontent.com/yousouyouka/PerfCapture/updates/bin/PerfCapture-2.2.26.zip",
+        "https://ghproxy.net/https://github.com/yousouyouka/PerfCapture/releases/download/v2.2.26/PerfCapture-2.2.26.zip",
+        "https://github.com/yousouyouka/PerfCapture/releases/download/v2.2.26/PerfCapture-2.2.26.zip"
+      ]
+    }
+  ]
+}

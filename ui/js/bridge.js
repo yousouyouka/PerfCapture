@@ -1,4 +1,4 @@
-/* 与宿主通信：postMessage 通道、全局状态、宿主消息分发 */
+﻿/* 与宿主通信：postMessage 通道、全局状态、宿主消息分发 */
 
 const bridge = window.chrome && window.chrome.webview ? window.chrome.webview : null;
 const send = (msg) => { if (bridge) bridge.postMessage(msg); };
@@ -50,6 +50,9 @@ function handleMessage(msg) {
       if (keepEl) keepEl.value = (Number.isFinite(kd) && kd >= 30 && kd <= 3650) ? kd : 400;
       const bgEl = document.getElementById('chkNetBackground');
       if (bgEl) bgEl.checked = s.netBackground === true;
+      /* 2.2.25：应用用量开关（宿主配置为准；后续 netAppUsage 推送还会再校正） */
+      const appUseEl = document.getElementById('chkNetAppUsage');
+      if (appUseEl) appUseEl.checked = s.netAppUsage === true;
       /* 2.2.15 · G：统计区间以宿主配置为准（netTotals.range 会再校正一次） */
       if (window.PerfNetwork && window.PerfNetwork.setRange) window.PerfNetwork.setRange(s.netRange || { mode: 'last30', from: '', to: '' });
       /* 2.2.15 · H：接口筛选（实际生效值由 netTotals.ifFilter 校正） */
@@ -134,6 +137,7 @@ function handleMessage(msg) {
     case 'netSample': if (window.PerfNetwork) window.PerfNetwork.handle(msg); break;
     case 'netCaps': if (window.PerfNetwork) window.PerfNetwork.handle(msg); break;
     case 'netTotals': if (window.PerfNetwork) window.PerfNetwork.handle(msg); break;
+    case 'netAppUsage': if (window.PerfNetwork) window.PerfNetwork.handle(msg); break;
     case 'extensions': if (window.PerfExtensionsUI) window.PerfExtensionsUI.apply(msg.extensions, msg.fpsSource); break;
     case 'extensionState': if (window.PerfExtensionsUI) window.PerfExtensionsUI.state(msg); break;
     case 'extensionError': if (window.PerfExtensionsUI) window.PerfExtensionsUI.error(msg); break;

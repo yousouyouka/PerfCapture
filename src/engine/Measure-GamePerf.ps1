@@ -61,7 +61,7 @@ $ErrorActionPreference = 'Stop'
 # 平台规则 / 厂商温度 / 降频这三个模块无 UI 依赖，直接点源即可；
 # 缺文件时对应能力降级为 N/A，不影响帧采集（见《数据源与平台覆盖规则.md》§5）。
 $script:AppModuleDir = Join-Path (Split-Path $PSScriptRoot -Parent) 'app'
-foreach ($m in @('platform-rules.ps1', 'vendor-sensor.ps1', 'cpu-throttle.ps1', 'quality-rules.ps1', 'stutter-context.ps1', 'limit-rules.ps1', 'bgproc.ps1', 'net-rules.ps1')) {
+foreach ($m in @('platform-rules.ps1', 'sys-events.ps1', 'vendor-sensor.ps1', 'cpu-throttle.ps1', 'quality-rules.ps1', 'stutter-context.ps1', 'limit-rules.ps1', 'bgproc.ps1', 'net-rules.ps1')) {
     $mp = Join-Path $script:AppModuleDir $m
     if (Test-Path -LiteralPath $mp) { . $mp }
 }
@@ -888,6 +888,18 @@ $netL1End = Get-NetL1BytesForQuality
 $netL1Bytes = $null
 if ($null -ne $netL1Start -and $null -ne $netL1End -and $netL1End -ge $netL1Start) {
     $netL1Bytes = $netL1End - $netL1Start
+}
+# P2：系统日志白名单（采集窗口内一次查询，只读；与既有电源/降频口径并列，不替换）
+# 引擎进程已点源 sys-events.ps1，失败只影响这一节，绝不让采集结果丢掉。
+$sysEvents = $null
+try {
+    if (Get-Command Get-SysEvents -ErrorAction SilentlyContinue) {
+        $sysEvents = Get-SysEvents -From $capStartTime -To $capEndTime
+    } else {
+        $sysEvents = [ordered]@{ ok = $false; reason = 'moduleUnavailable'; scannedFrom = ''; scannedTo = ''; items = @(); truncated = $false; source = 'winevent' }
+    }
+} catch {
+    $sysEvents = [ordered]@{ ok = $false; reason = 'queryFailed'; scannedFrom = ''; scannedTo = ''; items = @(); truncated = $false; source = 'winevent' }
 }
 $powerEvents = $null
 try {
@@ -2053,6 +2065,8 @@ $summary = [ordered]@{
     chart            = if ($chartMs -and $chartMs.Count -gt 0) { [ordered]@{ per_bin = $chartPerBin; limit = $chartLimit; over = $chartOver; ms = @($chartMs); avg = @($chartAvg) } } else { $null }
     trend            = $trend
     diagnosis        = $diag
+    # P2：系统日志白名单（与 diagnosis 同级）；读不到只有 reason，不用空数组冒充正常
+    sysEvents        = $sysEvents
     features         = @($features)
     verdicts         = @($verdicts)
     # 每个可选开关到底采没采：报告据此把「用户关闭」与「不支持 / 没采到」分开，
@@ -2672,6 +2686,26 @@ if ($null -ne $summary.environment.power_events) {
 }
 if ($summary.environment.power_health) {
     $detRows += '<tr><td>近 24 小时异常关机 / 硬件错误</td><td>' + $(if ($summary.environment.power_health -eq 'ok') { '无' } else { [string]$summary.environment.power_health_detail }) + '</td></tr>'
+}
+# P2：系统日志白名单（采集窗口内）。与上面的电源/硬件行并列，不替换既有口径。
+if ($summary.sysEvents) {
+    $se = $summary.sysEvents
+    if (-not $se.ok) {
+        $detRows += '<tr><td>系统日志检查</td><td>NA<span style="font-size:11.5px;color:#8a8a8a">（' +
+                    [string]$se.reason + '）</span></td></tr>'
+    } elseif (@($se.items).Count -eq 0) {
+        $detRows += '<tr><td>系统日志检查</td><td>未记录到相关事件</td></tr>'
+    } else {
+        $seParts = @()
+        foreach ($it in @($se.items)) {
+            $txt = [string]$it.title
+            if ([int]$it.count -gt 1) { $txt += ' × ' + [int]$it.count }
+            $txt += '<br><span style="font-size:11.5px">' + [string]$it.at + ' · ' + [string]$it.explain + '</span>'
+            $seParts += $txt
+        }
+        $seTrunc = if ($se.truncated) { '<br><span style="font-size:11.5px">仅显示最近若干条</span>' } else { '' }
+        $detRows += '<tr><td>系统日志检查（本次采集期间）</td><td>' + ($seParts -join '<br>') + $seTrunc + '</td></tr>'
+    }
 }
 $detRows += NaRows 'env'
 

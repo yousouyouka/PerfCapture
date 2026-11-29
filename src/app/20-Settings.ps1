@@ -22,6 +22,8 @@ function New-DefaultConfig {
         netKeepDays = 400
         # 后台累计（2.2.15）：默认关闭；开启后由登录计划任务继续累计，关掉程序也不中断
         netBackground = $false
+        # 应用用量（2.2.25）：默认关闭；开启后仅在网络页打开时跑 KNET 实时会话，采集期间暂停
+        netAppUsage = $false
         # 统计区间（2.2.15 · G）：默认滚动 30 天；custom 才存固定起止日期
         netRange = @{ mode = 'last30'; from = ''; to = '' }
         # 接口筛选（2.2.15 · H）：接口名，'' = 全部；找不到时回落全部但不清空配置
@@ -148,6 +150,12 @@ function Set-ConfigValue {
             if ($Value -isnot [bool]) { return }
             $script:Cfg.netBackground = $Value
             if (Get-Command Set-NetBackground -ErrorAction SilentlyContinue) { Set-NetBackground $Value }
+        }
+        'netAppUsage' {
+            # 应用用量开关（2.2.25）：只接受布尔；真正起停由 38-NetAppUsage 按页面/采集/提权条件决定
+            if ($Value -isnot [bool]) { return }
+            $script:Cfg.netAppUsage = $Value
+            if (Get-Command Set-NetAppUsageEnabled -ErrorAction SilentlyContinue) { Set-NetAppUsageEnabled $Value }
         }
         'netRange' {
             # 统计区间（2.2.15 · G）：mode 五选一；custom 校验失败整块回退 last30 并记 WARN
@@ -351,7 +359,7 @@ if (Test-Path $script:CfgPath) {
         # 以前只写不读，重启后又被默认值覆盖（用户选的档位与预热时长静默丢失）。
         foreach ($k in 'theme', 'language', 'seconds', 'minimize', 'sound', 'skip',
                        'preset', 'customBase', 'warmup', 'lastPid', 'windowW', 'windowH',
-                       'netAlertDayMB', 'netAlertMonthMB', 'netAlertIfMB', 'netKeepDays', 'netBackground', 'netRange', 'netIfFilter', 'netReverseDns', 'netTotalScope', 'webhook',
+                       'netAlertDayMB', 'netAlertMonthMB', 'netAlertIfMB', 'netKeepDays', 'netBackground', 'netAppUsage', 'netRange', 'netIfFilter', 'netReverseDns', 'netTotalScope', 'webhook',
                        'closeToTray', 'autoStart') {
             if ($null -ne $j.$k) { Set-ConfigValue $k $j.$k }
         }

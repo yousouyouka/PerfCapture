@@ -3,6 +3,8 @@
 # 直接入队会在宿主枚举时抛 Argument types do not match，2.2.1 修复过的根因）。
 # 用法：powershell -NoProfile -ExecutionPolicy Bypass -File tests\probe-net-host.ps1
 $ErrorActionPreference = 'Continue'
+# 36-NetMetrics.ps1 会建 WinForms.Timer；独立跑探针时宿主没有替我们加载程序集
+try { Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue } catch { }
 $root = Split-Path $PSScriptRoot -Parent
 $out = New-Object System.Collections.Generic.List[string]
 function Ok($m) { $out.Add('  PASS ' + $m); $script:np++ }

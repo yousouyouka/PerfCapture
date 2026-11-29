@@ -251,6 +251,7 @@ function renderReport(r) {
   html += limitBlock(r);
   html += bgProcBlock(r);
   html += netProcBlock(r);
+  html += sysEventsBlock(r);
 
   const sec06 = haveDict ? renderMetricModules(r, ['perf', 'thermal']) : '';
   if (sec06) html += rpSec('06', 'report.s6', '完整明细') + sec06;
@@ -424,6 +425,49 @@ function netProcBlock(r) {
                    `<span class="v">${escapeHtml(val)}</span></div>`;
           }).join('') +
           '</div>';
+  return h;
+}
+
+/* P2：系统日志白名单（采集窗口内）。三种状态严格分开：
+   读不到 → N/A + 原因；查到没事件 → 明确「未记录到」；有事件 → 按类别折叠展示。
+   老报告没有 sysEvents 字段时返回空串，不显示空框。 */
+function sysEventsBlock(r) {
+  const s = r && r.sysEvents;
+  if (!s) return '';
+  const title = t('report.sysEvents.title', '这台机器发生了什么');
+  if (s.ok !== true) {
+    const why = {
+      logUnavailable: t('report.sysEvents.logUnavailable', 'Windows 系统日志读不到'),
+      queryFailed: t('report.sysEvents.queryFailed', '查询失败'),
+      moduleUnavailable: t('report.sysEvents.moduleUnavailable', '读取模块不可用'),
+      invalidWindow: t('report.sysEvents.invalidWindow', '采集时间无效')
+    };
+    const reason = why[String(s.reason || '')] || String(s.reason || 'unknown');
+    return `<div class="rp-section">${escapeHtml(title)}</div>` +
+           `<div class="rp-note">N/A —— ${escapeHtml(reason)}</div>`;
+  }
+  const items = Array.isArray(s.items) ? s.items : [];
+  if (!items.length) {
+    return `<div class="rp-section">${escapeHtml(title)}</div>` +
+           `<div class="rp-note">${escapeHtml(t('report.sysEvents.none', '采集期间未记录到相关事件'))}</div>`;
+  }
+  let h = `<div class="rp-section">${escapeHtml(title)}</div>` +
+          `<div class="rp-note">${escapeHtml(t('report.sysEvents.cap', '只读取系统自带的事件日志；同一事件在 5 分钟内会合并。这里说的是「可能相关」，不是故障结论。'))}</div>` +
+          '<div class="rp-rows rp-sysevents">';
+  items.forEach((it, i) => {
+    const label = t(it.i18nKey || '', '') || String(it.title || '');
+    const explain = String(it.explain || '');
+    const cnt = Number(it.count) || 1;
+    const val = cnt > 1 ? t('report.sysEvents.times', '{n} 次').replace('{n}', String(cnt)) : String(it.at || '');
+    h += `<details class="rp-sysev ${escapeHtml(String(it.level || 'info'))}">` +
+         `<summary><span class="k">${escapeHtml(label)}</span><span class="v">${escapeHtml(val)}</span></summary>` +
+         `<div class="d"><div>${escapeHtml(String(it.at || ''))} · ${escapeHtml(label)}</div>` +
+         (explain ? `<div>${escapeHtml(explain)}</div>` : '') + '</div></details>';
+  });
+  h += '</div>';
+  if (s.truncated) {
+    h += `<div class="rp-note">${escapeHtml(t('report.sysEvents.truncated', '日志较多，仅显示最近记录。'))}</div>`;
+  }
   return h;
 }
 

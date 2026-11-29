@@ -1,7 +1,8 @@
 ﻿# 后台累计：计划任务、单写者租约、只读模式（2.2.15 · 批次 F2）
 #
 # 设计（规划书 §8.3）：
-#   - 登录触发的用户级计划任务（RunLevel Limited，不需要管理员），跑 src\agent\net-agent.ps1；
+#   - 登录触发的用户级计划任务（RunLevel Limited，不需要管理员），经 PerfCaptureAgent.exe
+#     无控制台地跑 src\agent\net-agent.ps1；找不到 helper 时退回 powershell.exe（旧包兼容）；
 #   - 同一时刻只允许一个写者：traffic\collector.json 租约 + traffic\agent.json 心跳；
 #   - 宿主开启后台后转「只读」：不累加、不落盘，每 10 秒重载 days.json 并推送 netTotals；
 #   - 代理心跳超过 180 秒 → 记 WARN、宿主接管写入、清空计数器基线（防跨期重复计）。
@@ -21,7 +22,17 @@ function Get-NetTrafficFile([string]$Name) {
     return (Join-Path $dir $Name)
 }
 
+# GUI 子系统的无控制台启动器：自身没有窗口，用 CreateNoWindow 拉起真正的 PowerShell 代理。
+# 不能复用 PerfCapture.exe —— 它带 requireAdministrator 清单，Limited 计划任务会弹 UAC。
+function Get-NetAgentLauncher {
+    $candidate = Join-Path $script:Root 'PerfCaptureAgent.exe'
+    if (Test-Path -LiteralPath $candidate) { return $candidate }
+    return ''
+}
+
 function Get-NetAgentExe {
+    $launcher = Get-NetAgentLauncher
+    if ($launcher) { return $launcher }
     return 'powershell.exe'
 }
 
@@ -30,7 +41,11 @@ function Get-NetAgentScriptPath {
 }
 
 function Get-NetAgentTaskArgs {
-    return ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Get-NetAgentScriptPath) + '"')
+    $agent = Get-NetAgentScriptPath
+    $launcher = Get-NetAgentLauncher
+    if ($launcher) { return ('-Script "' + $agent + '"') }
+    # 旧包/源码无 helper 时的兜底；脚本内 Hide-AgentConsole 仍会尽量自隐藏。
+    return ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $agent + '"')
 }
 
 # ---------- 租约 ----------
@@ -127,7 +142,14 @@ function Test-NetAgentTaskCurrent {
         if (-not $t) { return $false }
         $a = @($t.Actions | Select-Object -First 1)
         if (-not $a) { return $false }
-        $sameExe = ([string]$a.Execute).ToLowerInvariant().EndsWith('powershell.exe')
+        $wantExe = (Get-NetAgentExe).Trim('"')
+        $actualExe = ([string]$a.Execute).Trim('"')
+        if (Get-NetAgentLauncher) {
+            # 有 helper 时必须精确匹配它：旧的 powershell.exe 动作也要被迁移掉
+            $sameExe = ($actualExe.TrimEnd('\').ToLowerInvariant() -eq $wantExe.TrimEnd('\').ToLowerInvariant())
+        } else {
+            $sameExe = $actualExe.ToLowerInvariant().EndsWith('powershell.exe')
+        }
         $sameArg = ([string]$a.Arguments).IndexOf('net-agent.ps1', [StringComparison]::OrdinalIgnoreCase) -ge 0
         $limited = $false
         try { $limited = ([string]$t.Principal.RunLevel -eq 'Limited') } catch { }
@@ -340,10 +362,19 @@ function Sync-NetBackground {
         Update-NetWriterMode
         return
     }
-    if (-not (Test-NetAgentTaskCurrent)) {
+    $taskStale = -not (Test-NetAgentTaskCurrent)
+    if ($taskStale) {
         try { Register-NetAgentTask } catch { Write-AppLog ('后台累计任务注册失败: ' + $_.Exception.Message) 'WARN' }
     }
     $st = Get-NetAgentStatus
+    if ($taskStale -and $st.heartbeatOk) {
+        # 2.2.19：任务动作从 powershell.exe 迁移到无控制台 helper 时，旧进程仍在跑旧动作。
+        # 让它体面落盘退出，再用新动作拉起，避免「任务已更新但本次登录仍用旧启动方式」。
+        Write-AppLog '后台累计启动方式已升级，正在重启代理（无控制台启动器）'
+        try { Stop-NetAgent } catch { }
+        [void](Set-NetClaim 'none' 0 (Get-Date).ToString('o'))
+        $st = Get-NetAgentStatus
+    }
     if (-not $st.heartbeatOk) {
         # 代理没在跑：宿主先交棒（租约置 none）再拉起，让代理启动后立即接管，
         # 否则代理等宿主租约过期、宿主转只读等代理心跳，两边互相等（2.2.17 · P0）

@@ -5,9 +5,17 @@
 # 被 pack.ps1 的 prune-dist.ps1 清掉的那个版本，随下次提交 git rm 掉（保持仓库与本地一致）。
 # 不要写 !/dist/PerfCapture-Setup-*.exe 这种通配例外，否则 git add -A 会把所有历史 exe 一起加进来
 # 展开的版本目录与 zip 不入库（例外只对 Setup exe 生效）
-# 根目录的 PerfCapture.exe 是本地编译的启动器，随 dist 产物走，源码仓库不带
+# 根目录的 PerfCapture.exe / PerfCaptureAgent.exe 是本地编译的启动器，随 dist 产物走，源码仓库不带
 /PerfCapture.exe
+/PerfCaptureAgent.exe
 /build/payload.zip
+# 未发布版本打包生成的清单不进仓库；发布后由 push-updates.ps1 单独推到 updates 分支
+/updates/manifest-2.2.1[89].json
+/updates/manifest-2.2.1[89].json.sig
+/updates/manifest-2.2.2[0-9].json
+/updates/manifest-2.2.2[0-9].json.sig
+/updates/manifest-2.2.3[0-9].json
+/updates/manifest-2.2.3[0-9].json.sig
 
 # ── 运行时数据：报告、日志、用户配置 ──
 /reports/
@@ -36,6 +44,9 @@ desktop.ini
 # 2026-11-23 新增：本轮规格/任务清单（内部执行文档，只留本地）
 /spec.md
 /tasks.md
+# 2026-11-27 新增：系统日志检查功能规划（内部决策文档，只留本地）
+/系统日志检查功能规划.md
+/对话1.txt
 # 工具生成的分享包（非源码）
 /.trae-html-share-packages/
 

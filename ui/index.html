@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="utf-8">
@@ -8,15 +8,15 @@
 <link rel="stylesheet" href="css/layout.css">
 <link rel="stylesheet" href="css/components.css">
 <link rel="stylesheet" href="css/terminal.css">
-<link rel="stylesheet" href="css/report.css?v=2.2.18">
+<link rel="stylesheet" href="css/report.css?v=2.2.25">
 <link rel="stylesheet" href="css/popup.css">
 <link rel="stylesheet" href="css/updates.css">
 <link rel="stylesheet" href="css/survey.css">
 <!-- 2.1.8：扩展中心相关资源带版本查询，绕开 WebView2 持久 UDF 的旧缓存；后续改这些文件需同步递增查询串。 -->
-<link rel="stylesheet" href="css/extensions.css?v=2.2.18">
-<link rel="stylesheet" href="css/reports.css?v=2.2.18">
+<link rel="stylesheet" href="css/extensions.css?v=2.2.25">
+<link rel="stylesheet" href="css/reports.css?v=2.2.25">
 <link rel="stylesheet" href="css/realtime.css">
-<link rel="stylesheet" href="css/network.css?v=2.2.18">
+<link rel="stylesheet" href="css/network.css?v=2.2.25">
 </head>
 <body>
 <div class="app" id="app">
@@ -92,7 +92,7 @@
           </svg>
           <span class="nav-label" data-i18n="nav.settings">设置</span>
         </button>
-        <div class="sidebar-version" id="sidebarVersion">v2.2.18</div>
+        <div class="sidebar-version" id="sidebarVersion">v2.2.25</div>
       </div>
     </nav>
   </aside>
@@ -141,6 +141,7 @@
               </div>
               <div class="setting-block hotkey-block">
                 <label class="check"><input id="chkHotkeys" type="checkbox"><span data-i18n="settings.hotkeysEnable">启用全局热键</span></label>
+                <div class="hotkey-body" id="hotkeyBody" hidden>
                 <div class="hotkey-rows">
                   <div class="hotkey-row">
                     <span class="field-label" data-i18n="settings.hotkeyStart">开始采集</span>
@@ -154,6 +155,7 @@
                 <div class="setting-label"><small id="hkCaptureHint" class="hk-hint" data-i18n="settings.hotkeySetHint">点按钮后按下新的组合键（需按 F1–F12，可加 Ctrl / Alt / Shift）；Esc 取消</small></div>
                 <div class="setting-label"><small id="hkFailText" class="hk-fail" hidden></small></div>
                 <div class="setting-label"><small data-i18n="settings.hotkeysHint2">默认关闭；开启但未设置时使用默认键（开始 Ctrl+Alt+F9 / 停止 Ctrl+Alt+F10）；组合键被其它程序占用时会在这里提示</small></div>
+                </div>
               </div>
             </div></div>
           </section>
@@ -334,7 +336,7 @@
           <div class="setting-block">
             <div class="setting-label">
               <strong>PerfCapture</strong>
-              <small>v2.2.18 · PresentMon ETW · 默认零注入</small>
+              <small>v2.2.25 · 不修改游戏、不装驱动</small>
             </div>
           </div>
 
@@ -400,7 +402,7 @@
                 <span class="dot"></span><span id="rtStateText" data-i18n="realtime.stateOff">未采样</span>
               </span>
             </div>
-            <p data-i18n="realtime.desc">只读系统遥测：CPU 使用率与频率、GPU 占用／频率／温度／功耗／显存。进页面开始采样，离开自动停止。</p>
+            <p data-i18n="realtime.desc">只读系统数据：处理器和显卡的占用、温度、频率等。打开本页自动开始，离开自动停止。</p>
           </div>
           <div class="realtime-actions">
             <div class="rt-views" role="group" aria-label="视图">
@@ -426,7 +428,7 @@
             </div>
             <div class="rt-set-row">
               <span class="rt-set-label" data-i18n="realtime.set.view">视图</span>
-              <span class="rt-set-hint" data-i18n="realtime.set.viewHint">进度条（曲线／混合视图重做中，暂时收起）</span>
+              <span class="rt-set-hint" data-i18n="realtime.set.viewHint">当前视图：进度条</span>
             </div>
             <div class="rt-set-row rt-set-row-stack">
               <span class="rt-set-label" data-i18n="realtime.set.metrics">显示指标</span>
@@ -526,7 +528,7 @@
         <section class="rt-fps-panel">
           <div class="rt-fps-head">
             <span class="rt-fps-title" data-i18n="realtime.group.fps">帧率</span>
-            <span class="rt-fps-sub" id="rtFpsNote" data-i18n="realtime.fpsNote">PresentMon · 2 秒窗口</span>
+            <span class="rt-fps-sub" id="rtFpsNote" data-i18n="realtime.fpsNote">每秒更新</span>
           </div>
           <div class="rt-rows" id="rtFpsRows"></div>
         </section>
@@ -560,24 +562,24 @@
 
         <div class="net-total">
           <div class="net-total-cell is-recv">
-            <span class="nt-label"><span data-i18n="net.totalRecv">下行合计</span><em class="nt-src">L1</em></span>
+            <span class="nt-label"><span data-i18n="net.totalRecv">下行合计</span><em class="nt-src" data-i18n-title="net.srcIf" title="数据来自网卡计数器">网卡</em></span>
             <span class="nt-big" id="netTotalRecv">—</span>
           </div>
           <div class="net-total-cell is-sent">
-            <span class="nt-label"><span data-i18n="net.totalSent">上行合计</span><em class="nt-src">L1</em></span>
+            <span class="nt-label"><span data-i18n="net.totalSent">上行合计</span><em class="nt-src" data-i18n-title="net.srcIf" title="数据来自网卡计数器">网卡</em></span>
             <span class="nt-big" id="netTotalSent">—</span>
           </div>
           <div class="net-total-cell">
-            <span class="nt-label"><span data-i18n="net.totalAccLabel">累计（自计数器重置）</span><em class="nt-src">L1</em></span>
+            <span class="nt-label"><span data-i18n="net.totalAccLabel">累计流量</span><em class="nt-src" data-i18n-title="net.srcIf" title="数据来自网卡计数器">网卡</em></span>
             <span class="nt-big" id="netTotalAcc">—</span>
             <span class="nt-label" id="netTotalScope"></span>
           </div>
           <div class="net-total-cell is-today">
-            <span class="nt-label"><span data-i18n="net.today">今日</span><em class="nt-src">L1</em></span>
+            <span class="nt-label"><span data-i18n="net.today">今日</span><em class="nt-src" data-i18n-title="net.srcIf" title="数据来自网卡计数器">网卡</em></span>
             <span class="nt-big" id="netToday">—</span>
           </div>
           <div class="net-total-cell is-range">
-            <span class="nt-label"><span data-i18n="net.range">区间</span><em class="nt-src">L1</em></span>
+            <span class="nt-label"><span data-i18n="net.range">区间</span><em class="nt-src" data-i18n-title="net.srcIf" title="数据来自网卡计数器">网卡</em></span>
             <span class="nt-big" id="netRange">—</span>
             <span class="nt-range-sub" id="netRangeSub">近 30 天</span>
             <button type="button" class="nt-range-btn" id="netRangeBtn" data-i18n="net.rangePick">选择区间</button>
@@ -598,12 +600,11 @@
               <div class="nt-cal-foot">
                 <span class="nt-cal-tip" id="netCalTip"></span>
                 <button type="button" class="nt-export-btn" id="netCalCancel" data-i18n="net.rangeCancel">取消</button>
-                <button type="button" class="nt-export-btn" id="netCalApply" data-i18n="net.rangeApply">应用</button>
               </div>
             </div>
           </div>
           <div class="net-total-cell is-filter">
-            <span class="nt-label"><span data-i18n="net.ifFilter">接口筛选</span><em class="nt-src">L1</em></span>
+            <span class="nt-label"><span data-i18n="net.ifFilter">网卡筛选</span><em class="nt-src" data-i18n-title="net.srcIf" title="数据来自网卡计数器">网卡</em></span>
             <select id="netIfFilter" class="input nt-if-select" data-i18n-title="net.ifHint" title="只影响今日 / 区间 / 两张历史图；实时卡片、连接视图与阈值告警不受影响"></select>
             <span class="nt-range-sub" id="netIfSub"></span>
           </div>
@@ -612,8 +613,8 @@
         <section class="net-hist">
           <div class="nt-hist-head">
             <h2 data-i18n="net.histTitle">历史用量</h2>
-            <em class="nt-src">L1</em>
-            <span class="nt-hint" data-i18n="net.histHint">物理接口合计 · 本地在写完一天后保留 400 天</span>
+            <em class="nt-src" data-i18n-title="net.srcIf" title="数据来自网卡计数器">网卡</em>
+            <span class="nt-hint" data-i18n="net.histHint">各网卡相加 · 数据只存在本机</span>
             <div class="nt-hist-actions" data-i18n-title="net.exportScope" title="近 30 天 · 按日 × 接口明细">
               <button type="button" class="nt-export-btn" id="netExportCsv" data-i18n="net.exportCsv">导出 CSV</button>
               <button type="button" class="nt-export-btn" id="netExportJson" data-i18n="net.exportJson">导出 JSON</button>
@@ -634,12 +635,35 @@
           </div>
         </section>
 
+        <section class="net-app">
+          <div class="nt-hist-head">
+            <h2 data-i18n="net.appTitle">应用用量</h2>
+            <em class="nt-src" data-i18n-title="net.appSrcTip" title="本程序订阅内核网络事件自己统计，不读取系统设置里的数据">本程序</em>
+            <span class="nt-hint" data-i18n="net.appHint">只在网络页打开时统计 · 采集期间暂停</span>
+            <label class="check nt-app-switch"><input id="chkNetAppUsage" type="checkbox"><span data-i18n="net.appToggle">开启</span></label>
+          </div>
+          <div class="nt-app-tools">
+            <div class="nt-seg" id="netAppRange" role="group" data-i18n-title="net.appRangeTip" title="切换统计区间">
+              <button type="button" class="nt-seg-btn is-on" data-range="today" aria-pressed="true" data-i18n="net.appToday">今日</button>
+              <button type="button" class="nt-seg-btn" data-range="d7" aria-pressed="false" data-i18n="net.app7">近 7 天</button>
+              <button type="button" class="nt-seg-btn" data-range="d30" aria-pressed="false" data-i18n="net.app30">近 30 天</button>
+            </div>
+            <span class="nt-app-total" id="netAppTotal">—</span>
+          </div>
+          <div class="nt-app-list" id="netAppList"></div>
+          <div class="net-empty" id="netAppEmpty" hidden>
+            <div class="nt-empty-main" id="netAppEmptyMain"></div>
+            <div class="nt-empty-sub" id="netAppEmptySub"></div>
+          </div>
+          <div class="nt-app-state" id="netAppState" role="status" aria-live="polite"></div>
+        </section>
+
         <div class="net-ifs" id="netIfs"></div>
 
         <section class="net-conn">
           <div class="nt-conn-head">
             <h2 data-i18n="net.connTitle">当前连接</h2>
-            <em class="nt-src">L3</em>
+            <em class="nt-src" data-i18n-title="net.srcConn" title="这是当前连接快照，不是累计流量">连接</em>
             <span class="nt-hint" id="netConnHint"></span>
           </div>
           <!-- 2.2.7：只作用于渲染层。筛选条件保存在页面状态里，1 Hz 刷新不会重置输入。 -->
@@ -684,8 +708,10 @@
         <section class="net-alertcard">
           <div class="nt-conn-head">
             <h2 data-i18n="settings.netAlert">网络设置</h2>
-            <span class="nt-hint" data-i18n="net.alertHint">达到阈值时托盘气泡与任务栏提醒一次；0 = 关闭</span>
+            <button type="button" class="nt-card-toggle" id="netSettingsToggle" aria-expanded="false" aria-controls="netAlertBody" data-i18n="net.settingsToggle">展开设置</button>
           </div>
+          <div class="net-alert-body" id="netAlertBody" hidden>
+          <div class="setting-label"><small data-i18n="net.alertHint">达到阈值时托盘气泡与任务栏提醒一次；0 = 关闭</small></div>
           <div class="nt-alert-fields">
             <label class="nt-field">
               <span data-i18n="settings.netDay">每日阈值 (MB)</span>
@@ -726,6 +752,7 @@
             <span class="nt-export-note" id="netAlertResetNote" role="status" aria-live="polite"></span>
           </div>
           <div class="setting-label"><small data-i18n="net.alertResetHint">只用于让提醒重新判断：清除后，今日 / 本月与按接口的阈值会重新计一次；不改阈值，也不删除任何流量数据。</small></div>
+          </div>
         </section>
 
         <!-- 2.2.7 · §1.9 四层口径表：默认折叠，点开看每层来源；每个数字旁的 L1/L3 角标指回这里 -->
@@ -818,28 +845,29 @@
             </div>
             <p data-i18n="updates.lead">按日期回顾每次改动，一眼看到版本与功能归属。</p>
           </div>
+          <button type="button" class="btn btn-ghost updates-filter-toggle" id="updFilterToggle" aria-expanded="false" aria-controls="updatesNavZone updatesDatesBox" data-i18n="updates.filterToggle">筛选与导航</button>
         </header>
 
-        <nav class="updates-versions" aria-label="版本快捷跳转">
-          <span class="updates-nav-label"><span data-i18n="updates.versions">版本记录</span><small data-i18n="updates.versionsHint">点击查看更新</small></span>
-          <div class="updates-version-track" id="updatesVersions"></div>
-        </nav>
+        <!-- 2.2.24：筛选与导航默认收起；所有版本数据仍在 updates-data.js，点开即可查看与跳转 -->
+        <div class="updates-navzone" id="updatesNavZone" hidden>
+          <nav class="updates-versions" aria-label="版本快捷跳转">
+            <span class="updates-nav-label"><span data-i18n="updates.versions">版本记录</span><small data-i18n="updates.versionsHint">点击查看更新</small></span>
+            <div class="updates-version-track" id="updatesVersions"></div>
+          </nav>
 
-        <div class="updates-areas" id="updatesAreas" role="group" aria-label="按板块筛选"></div>
+          <div class="updates-areas" id="updatesAreas" role="group" aria-label="按板块筛选"></div>
 
-        <div class="updates-filters" id="updatesFilters" role="group" aria-label="按分类筛选"></div>
+          <div class="updates-filters" id="updatesFilters" role="group" aria-label="按分类筛选"></div>
+        </div>
 
-        <div class="updates-layout">
-          <aside class="updates-dates">
+        <div class="updates-layout is-compact" id="updatesLayout">
+          <aside class="updates-dates" id="updatesDatesBox" hidden>
             <span class="updates-nav-label" data-i18n="updates.dates">更新日期</span>
             <nav id="updatesDates" aria-label="跳转更新日期"></nav>
           </aside>
           <div class="updates-scroll" id="updatesScroll">
-            <div class="updates-note">
-              <span data-i18n="updates.noteLabel">更新说明</span>
-              <em data-i18n="updates.note">每条按完成时刻记录；时间前带 ≈ 的是按文件时间回填的早期条目。</em>
-            </div>
             <div id="updatesEntries"></div>
+            <button type="button" class="updates-more" id="updatesMore" hidden></button>
             <footer class="updates-footer" data-i18n="updates.footer">改动都写在这里，方便随时回看。</footer>
           </div>
         </div>
@@ -924,24 +952,24 @@
 
 <script src="js/util.js"></script>
 <!-- 与 css/extensions.css 同一缓存版本；宿主 Navigate 也带同一查询串。 -->
-<script src="js/i18n.js?v=2.2.18"></script>
+<script src="js/i18n.js?v=2.2.25"></script>
 <script src="js/capture-options.js"></script>
-<script src="js/bridge.js?v=2.2.18"></script>
+<script src="js/bridge.js?v=2.2.25"></script>
 <script src="js/theme.js"></script>
 <script src="js/popup.js"></script>
 <script src="js/capture-help.js"></script>
 <script src="js/terminal.js"></script>
 <script src="js/ui-state.js"></script>
-<script src="js/report.js?v=2.2.18"></script>
+<script src="js/report.js?v=2.2.25"></script>
 <script src="js/updates-data.js"></script>
 <script src="js/updates.js"></script>
 <script src="js/survey-data.js"></script>
 <script src="js/survey.js"></script>
-<script src="js/extensions-data.js?v=2.2.18"></script>
-<script src="js/extensions.js?v=2.2.18"></script>
-<script src="js/realtime.js?v=2.2.18"></script>
-<script src="js/network.js?v=2.2.18"></script>
-<script src="js/reports.js?v=2.2.18"></script>
+<script src="js/extensions-data.js?v=2.2.25"></script>
+<script src="js/extensions.js?v=2.2.25"></script>
+<script src="js/realtime.js?v=2.2.25"></script>
+<script src="js/network.js?v=2.2.25"></script>
+<script src="js/reports.js?v=2.2.25"></script>
 <script src="js/update.js"></script>
 <script src="js/collapse.js"></script>
 <script src="js/split.js"></script>

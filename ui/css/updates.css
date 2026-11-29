@@ -171,6 +171,24 @@
   flex: 1 1 auto;
   min-height: 0;
 }
+/* 2.2.22：收起筛选时日期栏让出整行；类选择器的 display 会盖过 [hidden]，必须显式关掉 */
+.updates-layout.is-compact { grid-template-columns: minmax(0, 1fr); }
+.updates-navzone[hidden], .updates-dates[hidden] { display: none; }
+.updates-filter-toggle { flex: 0 0 auto; font-size: 0.72rem; padding: 0.4rem 0.8rem; }
+.updates-more {
+  display: block;
+  margin: 1rem auto 0.4rem;
+  padding: 0.45rem 1.2rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 99px;
+  background: var(--tile);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+.updates-more:hover { border-color: var(--accent); color: var(--text); }
+.updates-more[hidden] { display: none; }
 .updates-dates {
   display: flex;
   flex-direction: column;

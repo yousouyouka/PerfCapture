@@ -1,6 +1,8 @@
 ﻿# 后台流量累计代理（2.2.15 · 批次 F2）
 #
 # 由用户级计划任务在登录时拉起（RunLevel Limited，不需要管理员），无窗口常驻：
+#   首选经 PerfCaptureAgent.exe 以 CreateNoWindow 启动（不会有控制台窗口）；
+#   旧包没有 helper 时才直接由 powershell.exe -WindowStyle Hidden 启动。
 #   - 每 5 秒读一次网卡计数器，15 秒落盘一次；程序关着也继续累计。
 #   - 只写 traffic\days.json，且必须持有 traffic\collector.json 租约（单写者），绝不与宿主并行写。
 #   - 不加载 WinForms、不 dot-source 宿主；只依赖 net-store.ps1（宿主与代理共用存储层）。
@@ -16,7 +18,9 @@ param(
     [string]$DataDir = '',
     [int]$Ticks = 0,
     [string]$ProviderScript = '',
-    [int]$ClaimWaitSec = -1   # -1 = 用 net-store 的 NetLeaseRetrySec；0 = 不等待（测试用）
+    [int]$ClaimWaitSec = -1,  # -1 = 用 net-store 的 NetLeaseRetrySec；0 = 不等待（测试用）
+    # 仅测试用：探针传独立互斥名，避免用户真实后台代理（同一全局锁）把测试进程挡掉
+    [string]$MutexName = 'Local\PerfCapture-NetAgent'
 )
 
 $ErrorActionPreference = 'Continue'
@@ -90,15 +94,17 @@ function Read-Claim {
 
 # ---------- 单实例（占不到直接退出，不报错） ----------
 $mutex = $null
+$mxName = if ($MutexName) { $MutexName } else { 'Local\PerfCapture-NetAgent' }
 try {
-    $mutex = New-Object System.Threading.Mutex($false, 'Local\PerfCapture-NetAgent')
+    $mutex = New-Object System.Threading.Mutex($false, $mxName)
     if (-not $mutex.WaitOne(0)) { exit 0 }
 } catch { }
 
-# ---------- 隐藏自身控制台（2.2.18 · 窗口问题） ----------
-# 计划任务虽带 -WindowStyle Hidden，Interactive 登录会话下 Windows 仍可能给用户桌面弹一个
-# 控制台窗口；用户点 X 关闭窗口 = 直接杀掉代理，后台累计随之停止。这里让进程在早期自行
-# 隐藏，与启动方式无关（计划任务 / 立即启动 / 手动执行都生效）。SW_HIDE = 0。
+# ---------- 隐藏自身控制台（2.2.18 · 窗口问题；2.2.19 起仅作兜底） ----------
+# 正常路径由 PerfCaptureAgent.exe 用 CreateNoWindow 启动，进程从一开始就没有控制台。
+# 这里是旧包/手工执行时的兜底：计划任务虽带 -WindowStyle Hidden，Interactive 登录会话下
+# Windows 仍可能先弹一个控制台再隐藏；用户点 X 关闭窗口 = 直接杀掉代理。
+# SW_HIDE = 0。
 function Hide-AgentConsole {
     try {
         if (-not ('PerfCapture.ConsoleNative' -as [type])) {

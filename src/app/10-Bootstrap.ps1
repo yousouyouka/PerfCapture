@@ -5,12 +5,20 @@
 # 于是"明明没有进程在跑却提示已经在运行"。
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) {
-    $self = (Get-Process -Id $PID).Path
-    if (-not $self) { $self = 'powershell.exe' }
-    Start-Process $self -Verb RunAs -ArgumentList @(
-        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
-        '-File', ('"' + $script:EntryPath + '"')
-    ) | Out-Null
+    # 直接用 powershell.exe -Verb RunAs 提权时，ShellExecute 会先给 PowerShell 分配控制台，
+    # 即使带 -WindowStyle Hidden 也会闪一下黑窗。改走 GUI 启动器：它本身无控制台，
+    # 提权后由它用 CreateNoWindow 拉起宿主，用户只看到 UAC 和最终界面。
+    $launcher = Join-Path $script:Root 'PerfCapture.exe'
+    if (Test-Path -LiteralPath $launcher) {
+        Start-Process -FilePath $launcher -Verb RunAs | Out-Null
+    } else {
+        $self = (Get-Process -Id $PID).Path
+        if (-not $self) { $self = 'powershell.exe' }
+        Start-Process $self -Verb RunAs -ArgumentList @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+            '-File', ('"' + $script:EntryPath + '"')
+        ) | Out-Null
+    }
     exit
 }
 

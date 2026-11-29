@@ -121,7 +121,7 @@ function Handle-UiMessage($msg) {
                 if ($msg.settings) {
                     # 2.2.1 修正：netAlert / netReverseDns / hotkeys 之前漏在循环里，用户改了不落盘
                     foreach ($k in 'theme', 'language', 'seconds', 'minimize', 'sound', 'skip', 'preset', 'customBase', 'warmup',
-                                   'netAlertDayMB', 'netAlertMonthMB', 'netAlertIfMB', 'netKeepDays', 'netBackground', 'netRange', 'netIfFilter', 'netReverseDns', 'netTotalScope', 'webhook', 'hotkeys',
+                                   'netAlertDayMB', 'netAlertMonthMB', 'netAlertIfMB', 'netKeepDays', 'netBackground', 'netAppUsage', 'netRange', 'netIfFilter', 'netReverseDns', 'netTotalScope', 'webhook', 'hotkeys',
                                    'closeToTray', 'autoStart') {
                         Set-ConfigValue $k $msg.settings.$k
                     }
@@ -264,6 +264,8 @@ function Stop-Capture {
     Send-ToUi @{ type = 'busy'; value = $false }
     Send-ToUi @{ type = 'status'; text = '已中止采集' }
     Send-Log '已中止采集' 'ln-warn'
+    # 应用用量（2.2.25）：中止采集后恢复实时会话
+    if (Get-Command Resume-NetAppUsageAfterCapture -ErrorAction SilentlyContinue) { Resume-NetAppUsageAfterCapture }
 }
 
 function Start-Capture($msg) {
@@ -301,6 +303,8 @@ function Start-Capture($msg) {
         try { Stop-MetricsSampler } catch { }
         Write-AppLog '开始采集：已暂停实时监控（PresentMon 会话互斥）'
     }
+    # 应用用量（2.2.25）：采集期间暂停 KNET 实时会话，避免与报告级 ETW 叠加负载影响帧率
+    if (Get-Command Suspend-NetAppUsageForCapture -ErrorAction SilentlyContinue) { Suspend-NetAppUsageForCapture }
 
     $script:Cfg.lastPid = $pid0
     $script:Cfg.seconds = $sec
@@ -436,6 +440,8 @@ $script:Timer.Add_Tick({
             }
         }
         Send-ToUi @{ type = 'busy'; value = $false }
+        # 应用用量（2.2.25）：采集结束后恢复实时会话（页面开着时下一秒自动重启）
+        if (Get-Command Resume-NetAppUsageAfterCapture -ErrorAction SilentlyContinue) { Resume-NetAppUsageAfterCapture }
     }
 })
 

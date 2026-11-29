@@ -1037,6 +1037,10 @@ function Invoke-NetTick {
             if ($wantUi) { Send-NetTotals }
         }
     } catch { }
+    # 应用用量（2.2.25）：1 秒节流由 38-NetAppUsage 自己控制，这里只负责驱动
+    try {
+        if (Get-Command Update-NetAppUsageTick -ErrorAction SilentlyContinue) { Update-NetAppUsageTick }
+    } catch { }
 }
 
 function Send-NetCaps {
@@ -1076,6 +1080,8 @@ function Set-NetConsumer([string]$Key, [bool]$On) {
         if ($Key -eq 'page') {
             Send-NetCaps
             Send-NetTotals
+            # 应用用量（2.2.25）：打开页面先推一次状态，随后由 tick 决定是否起会话
+            if (Get-Command Send-NetAppUsage -ErrorAction SilentlyContinue) { Send-NetAppUsage }
         }
     } else {
         [void]$script:NetConsumers.Remove($Key)

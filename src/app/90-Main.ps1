@@ -125,6 +125,8 @@ $form.Add_FormClosing({
     try { if (Get-Command Unregister-PerfHotkeys -ErrorAction SilentlyContinue) { Unregister-PerfHotkeys } } catch { }
     # 网络统计退出落盘：不落盘会丢掉最后一次落盘之后的全部增量
     try { if (Get-Command Flush-NetStatsOnExit -ErrorAction SilentlyContinue) { Flush-NetStatsOnExit } } catch { }
+    # 应用用量（2.2.25）：停 KNET 实时会话并落盘，避免残留会话
+    try { if (Get-Command Flush-NetAppUsageOnExit -ErrorAction SilentlyContinue) { Flush-NetAppUsageOnExit } } catch { }
     # webhook（2.2.11）：停计时器、结束未完成的后台发送，避免进程被后台 runspace 拖住
     try { if (Get-Command Stop-PerfWebhookJobs -ErrorAction SilentlyContinue) { Stop-PerfWebhookJobs } } catch { }
     try {
@@ -158,6 +160,7 @@ function Invoke-DeferredStartup {
     # 2.2.3：起 runspace + 第一次枚举网卡并不便宜，挪到这里，保证首屏先出来。
     try {
         if (Get-Command Initialize-NetPersistence -ErrorAction SilentlyContinue) { Initialize-NetPersistence }
+        if (Get-Command Initialize-NetAppUsage -ErrorAction SilentlyContinue) { Initialize-NetAppUsage }
         if (Get-Command Set-NetConsumer -ErrorAction SilentlyContinue) { Set-NetConsumer 'persist' $true }
         if (Get-Command Set-NetReverseDns -ErrorAction SilentlyContinue) { Set-NetReverseDns ([bool]$script:Cfg.netReverseDns) }
         # 后台累计（2.2.15 · F2）：按配置校正任务与只读模式；失败只记日志，不影响首屏

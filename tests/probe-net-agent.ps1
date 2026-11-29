@@ -16,11 +16,13 @@ New-Item -ItemType Directory -Path $traffic -Force | Out-Null
 $agent = Join-Path $root 'src\agent\net-agent.ps1'
 $daysPath = Join-Path $traffic 'days.json'
 $claimPath = Join-Path $traffic 'collector.json'
+# 与用户真实后台代理（Local\PerfCapture-NetAgent）隔离，否则它持锁时测试代理一启动就退出
+$script:ProbeMutex = 'Local\PerfCapture-NetAgent-Probe-' + $PID
 
 function Run-Agent([string]$Provider, [int]$Ticks, [int]$WaitSec = 0, [int]$IntervalMs = 120) {
     $args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $agent,
         '-DataDir', $work, '-Ticks', $Ticks, '-IntervalMs', $IntervalMs, '-FlushSec', 1,
-        '-ClaimWaitSec', $WaitSec)
+        '-ClaimWaitSec', $WaitSec, '-MutexName', $script:ProbeMutex)
     if ($Provider) { $args += @('-ProviderScript', $Provider) }
     $p = Start-Process -FilePath 'powershell.exe' -ArgumentList $args -PassThru -WindowStyle Hidden
     [void]$p.WaitForExit(60000)
@@ -107,7 +109,8 @@ if ($code -eq 0 -and $claim2.writer -eq 'app' -and -not (Test-Path -LiteralPath 
 # ---- 5. agent.stop 生效、清租约、删停止标志 ----
 Remove-Item -LiteralPath $claimPath -Force -ErrorAction SilentlyContinue
 $args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $agent, '-DataDir', $work,
-    '-Ticks', 0, '-IntervalMs', 200, '-FlushSec', 1, '-ClaimWaitSec', 0, '-ProviderScript', $provSeq)
+    '-Ticks', 0, '-IntervalMs', 200, '-FlushSec', 1, '-ClaimWaitSec', 0, '-ProviderScript', $provSeq,
+    '-MutexName', $script:ProbeMutex)
 $bg = Start-Process -FilePath 'powershell.exe' -ArgumentList $args -PassThru -WindowStyle Hidden
 # 必须等代理真正认领租约（writer=agent）再发 stop：心跳先行设计下「等待租约」阶段也会写心跳，
 # 那个阶段收到 stop 的契约是清场退出（不认领、不留残留），不是运行中退出（2.2.17）

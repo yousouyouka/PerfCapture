@@ -104,6 +104,9 @@
     btns.stop.textContent = label(cfg.stop);
     btns.start.classList.toggle('is-off', !cfg.enabled);
     btns.stop.classList.toggle('is-off', !cfg.enabled);
+    /* 2.2.22：开关关闭时把整块热键设置收起，避免常驻两段说明干扰采集主流程 */
+    const body = document.getElementById('hotkeyBody');
+    if (body) body.hidden = !cfg.enabled;
   }
 
   function hintText(key, fallback) {

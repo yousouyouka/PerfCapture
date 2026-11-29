@@ -51,7 +51,7 @@ class FakeEl {
 const ids = {};
 ['netState', 'netStateText', 'netTotalRecv', 'netTotalSent', 'netTotalAcc', 'netTotalScope', 'netIfs', 'netEmpty',
  'netToday', 'netRange', 'netRangeSub', 'netRangeBtn', 'netCal', 'netCalTitle', 'netCalWeek', 'netCalGrid',
- 'netCalQuick', 'netCalTip', 'netCalApply', 'netCalCancel', 'netCalPrev', 'netCalNext',
+ 'netCalQuick', 'netCalTip', 'netCalCancel', 'netCalPrev', 'netCalNext',
  'netIfFilter', 'netIfSub',
  'netBarsDays', 'netBarsMonths', 'netHistEmpty',
  'netPktmon', 'netPktmonCmd1', 'netPktmonCmd2', 'netPktmonCmd3', 'netPktmonCmd4', 'netPktmonNote',
@@ -207,6 +207,27 @@ let modeSel = null;
 P.applyRangeMode('last7', (r) => { modeSel = r; });
 ok(!!modeSel && modeSel.mode === 'last7' && modeSel.from === '', '快捷项按 mode 提交');
 ok(P.rangeLabel({ mode: 'last90' }) === '近 90 天', '快捷项标签文案');
+
+/* ---- 2.2.20：日历两点选区间（首点/次点/第三点重置） ---- */
+const sentBeforePick = sent.length;
+P.openCal();
+ok(P.cal.from === '' && P.cal.to === '', '打开日历时清空旧选择（每轮都从零开始）');
+ok(ids.netCalTip.textContent.indexOf('第一个') >= 0, '打开后提示先点起点', ids.netCalTip.textContent);
+P.pickCalDay('2026-11-20');
+ok(P.cal.from === '2026-11-20' && P.cal.to === '', '第一次点击只设起点');
+ok(ids.netCalTip.textContent.indexOf('结束') >= 0, '第一次点击后提示再点终点', ids.netCalTip.textContent);
+P.pickCalDay('2026-11-10');
+const pickMsg = sent.slice(sentBeforePick).filter((m) => m.cmd === 'saveSettings' && m.settings && m.settings.netRange).pop();
+ok(!!pickMsg && pickMsg.settings.netRange.mode === 'custom' &&
+   pickMsg.settings.netRange.from === '2026-11-10' && pickMsg.settings.netRange.to === '2026-11-20',
+   '第二次点击立即提交，且倒序点击自动按日期归一化');
+ok(ids.netCal.hidden === true, '第二次点击后日历自动关闭');
+const sentBeforeThird = sent.length;
+P.pickCalDay('2026-11-05');
+ok(P.cal.from === '2026-11-05' && P.cal.to === '', '第三次点击重置为新的起点');
+ok(sent.length === sentBeforeThird, '第三次点击只重置，不提交区间');
+P.openCal();
+ok(P.cal.from === '' && P.cal.to === '', '再次打开日历仍是干净的新一轮');
 
 /* ---- 2.2.15 · H：接口筛选 ---- */
 ok(ids.netIfFilter.children.length === 3, '筛选下拉 = 全部 + 两块物理网卡（实际 ' + ids.netIfFilter.children.length + '）');

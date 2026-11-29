@@ -249,12 +249,23 @@
 
 /* 口径来源角标：L1/L2/L3/L4 */
 .nt-src {
-  font-style: normal; font-size: 0.56rem; line-height: 1;
+  font-style: normal; font-size: 0.6rem; line-height: 1;
   color: var(--accent); background: var(--accent-soft);
-  border-radius: 4px; padding: 0.14rem 0.3rem;
+  border-radius: 4px; padding: 0.14rem 0.34rem;
   margin-left: 0.28rem; vertical-align: middle;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.02em; white-space: nowrap;
 }
+
+/* 2.2.22：网络设置默认折叠，控件全部保留，点标题旁按钮展开 */
+.net-alert-body[hidden] { display: none; }
+.nt-card-toggle {
+  flex: 0 0 auto; margin-left: auto;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--tile); color: var(--muted);
+  font-family: inherit; font-size: 0.66rem;
+  padding: 0.25rem 0.6rem; cursor: pointer;
+}
+.nt-card-toggle:hover { border-color: var(--accent); color: var(--text); }
 
 /* 口径说明：可展开的四层表（§1.9） */
 .net-caliber {
@@ -418,3 +429,31 @@
   overflow-x: auto; white-space: nowrap;
 }
 .nt-copy-btn { flex: none; }
+
+/* 应用用量（2.2.25 · KNET 自测）：与历史卡同款容器，列表用「名称 / 占比条 / 数字」三列 */
+.net-app {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  padding: 0.7rem 0.9rem 0.9rem;
+  display: flex; flex-direction: column; gap: 0.55rem;
+}
+.nt-app-switch { margin-left: auto; }
+.nt-app-tools { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.nt-app-total { margin-left: auto; font-size: 0.74rem; color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.nt-app-list { display: flex; flex-direction: column; gap: 0.42rem; }
+.nt-app-row {
+  display: grid;
+  grid-template-columns: minmax(6.5rem, 1.1fr) minmax(4rem, 2fr) auto;
+  gap: 0.6rem; align-items: center; font-size: 0.74rem;
+}
+.nt-app-name { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nt-app-bar { height: 6px; background: var(--tile); border-radius: 99px; overflow: hidden; }
+.nt-app-bar > i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+.nt-app-row.is-other .nt-app-bar > i { background: var(--line-strong); }
+.nt-app-row.is-other .nt-app-name { color: var(--muted); }
+.nt-app-num { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nt-app-state { font-size: 0.62rem; color: var(--faint); }
+.nt-app-state:empty { display: none; }
+.nt-app-state.is-warn { color: var(--warn, var(--muted)); }

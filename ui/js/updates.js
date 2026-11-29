@@ -26,6 +26,11 @@ const UPDATES_ALL = '__all__';
   const areasBox = document.getElementById('updatesAreas');
   const scroller = document.getElementById('updatesScroll');
   const currentBox = document.getElementById('updatesCurrent');
+  const navZone = document.getElementById('updatesNavZone');
+  const toggleBtn = document.getElementById('updFilterToggle');
+  const datesBoxWrap = document.getElementById('updatesDatesBox');
+  const layout = document.getElementById('updatesLayout');
+  const moreBtn = document.getElementById('updatesMore');
   if (!box || !versionsBox || !datesBox || !filtersBox || !areasBox || !scroller) return;
 
   const ymd = (d) => d.split('-').join('.');
@@ -49,7 +54,10 @@ const UPDATES_ALL = '__all__';
 
   let activeCat = UPDATES_ALL;
   let activeArea = UPDATES_ALL;
+  let showAll = false;
   let sections = [];
+  // 2.2.22：首屏只渲染最近若干条；全部条目始终留在内存里，点「查看全部」即可展开，不删任何版本信息
+  const PREVIEW_COUNT = 8;
 
   function releaseOfDate(date) {
     const hit = versions.find((v) => v.date === date);
@@ -57,7 +65,13 @@ const UPDATES_ALL = '__all__';
   }
 
   function jump(date) {
-    const target = box.querySelector('[data-date="' + date + '"]');
+    let target = box.querySelector('[data-date="' + date + '"]');
+    // 日期导航指向折叠的旧条目时，先展开全部再跳，保证每条历史都能到达
+    if (!target && !showAll) {
+      showAll = true;
+      render();
+      target = box.querySelector('[data-date="' + date + '"]');
+    }
     if (!target) return;
     // 直接算目标在滚动容器里的位置再赋值（不依赖 scroll-behavior，点一下就到，不会停在半路）
     const offset = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
@@ -160,21 +174,33 @@ const UPDATES_ALL = '__all__';
     box.innerHTML = '';
     sections = [];
     // 两个筛选同时生效：分类 ∩ 板块（板块是 items[2]，缺省按 other）
-    const shown = entries
+    // shownAll 保留全部命中条目；默认只渲染最近 PREVIEW_COUNT 条，展开后全量渲染
+    const shownAll = entries
       .map((e) => Object.assign({}, e, {
         items: e.items.filter((it) =>
           (activeCat === UPDATES_ALL || it[0] === activeCat) &&
           (activeArea === UPDATES_ALL || (it[2] || 'other') === activeArea))
       }))
       .filter((e) => e.items.length);
-    renderDates(shown);
+    renderDates(shownAll);
+    const shown = showAll ? shownAll : shownAll.slice(0, PREVIEW_COUNT);
+
+    if (moreBtn) {
+      const more = shownAll.length > PREVIEW_COUNT;
+      moreBtn.hidden = !more;
+      if (more) {
+        moreBtn.textContent = showAll
+          ? tx('updates.showLess', '只看最近更新')
+          : fill(tx('updates.showAll', '查看全部 {n} 条更新'), { n: shownAll.length });
+      }
+    }
 
     if (!shown.length) {
       box.appendChild(el('div', 'updates-empty', tx('updates.empty', '该分类下暂无记录')));
       return;
     }
 
-    const newest = shown[0].version;
+    const newest = shownAll[0].version;
     shown.forEach((e) => {
       const sec = el('section', 'update-entry');
       sec.id = 'update-' + e.date + '-' + e.version;
@@ -223,9 +249,28 @@ const UPDATES_ALL = '__all__';
     });
   }
 
+  function setNavOpen(open) {
+    if (navZone) navZone.hidden = !open;
+    if (datesBoxWrap) datesBoxWrap.hidden = !open;
+    if (layout) layout.classList.toggle('is-compact', !open);
+    if (toggleBtn) {
+      toggleBtn.setAttribute('aria-expanded', String(open));
+      toggleBtn.setAttribute('data-i18n', open ? 'updates.filterHide' : 'updates.filterToggle');
+      toggleBtn.textContent = tx(open ? 'updates.filterHide' : 'updates.filterToggle', open ? '收起筛选' : '筛选与导航');
+    }
+  }
+
+  if (toggleBtn) toggleBtn.addEventListener('click', () => setNavOpen(!(navZone && !navZone.hidden)));
+  if (moreBtn) moreBtn.addEventListener('click', () => {
+    showAll = !showAll;
+    render();
+    scroller.scrollTop = 0;
+  });
+
   const newestMinor = versions.length ? versions[0].version : majorMinor(entries[0].version);
   if (currentBox) currentBox.textContent = 'v' + newestMinor;
   renderVersions();
+  setNavOpen(false);
   render();
   scroller.addEventListener('scroll', syncScroll, { passive: true });
 

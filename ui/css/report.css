@@ -218,6 +218,31 @@
 /* 2.1.17：后台干扰行的辅助说明（出现 x/y 次采样），比进程名轻一级 */
 .rp-bg-sub { display: block; margin-top: 0.12rem; font-size: 0.66rem; color: var(--faint); }
 
+/* P2：系统日志检查（采集窗口内）——默认只看标题，点开看解释，避免刷屏 */
+.rp-sysevents { display: block; }
+.rp-sysev { border-bottom: 1px solid var(--line); }
+.rp-sysev:last-child { border-bottom: none; }
+.rp-sysev summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.6rem;
+  padding: 0.5rem 0.7rem; cursor: pointer; list-style: none;
+  font-size: 0.75rem; color: var(--text);
+}
+.rp-sysev summary::-webkit-details-marker { display: none; }
+.rp-sysev summary::before {
+  content: '›'; flex: 0 0 auto; width: 0.8rem; font-size: 0.9rem;
+  color: var(--faint); transition: transform 0.15s ease;
+}
+.rp-sysev[open] summary::before { transform: rotate(90deg); }
+.rp-sysev summary .k { flex: 1 1 auto; text-align: left; }
+.rp-sysev summary .v { flex: 0 0 auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rp-sysev.error summary .k { color: var(--bad); }
+.rp-sysev.warn summary .k { color: var(--warn); }
+.rp-sysev .d {
+  padding: 0 0.7rem 0.55rem 1.5rem; font-size: 0.7rem;
+  line-height: 1.6; color: var(--muted);
+}
+.rp-sysev .d > div + div { margin-top: 0.2rem; }
+
 .rp-chart-title .u { margin-left: 0.35rem; font-style: normal; font-size: 0.66rem; color: var(--faint); }
 .rp-rows .row.is-finding .k { color: var(--warn); }
 /* ── 图表块：标题 + 画布 + 说明，两张图平铺 ── */

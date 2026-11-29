@@ -24,7 +24,9 @@
     /* 2.2.15 · G：统计区间（宿主配置的镜像；数字仍以 netTotals.range 为准） */
     range: { mode: 'last30', from: '', to: '' },
     /* 2.2.15 · H：接口筛选（saved = 配置值，effective = 宿主实际生效值） */
-    ifFilterSaved: '', ifFilter: ''
+    ifFilterSaved: '', ifFilter: '',
+    /* 2.2.25：应用用量（KNET 自测）区间选择；数据由宿主 netAppUsage 推送 */
+    appRange: 'today'
   };
 
   function $(id) { return document.getElementById(id); }
@@ -222,6 +224,8 @@
       if (msg.caps && typeof msg.caps.running === 'boolean') setRunning(msg.caps.running);
     } else if (msg.type === 'netTotals') {
       renderTotals(msg.totals);
+    } else if (msg.type === 'netAppUsage') {
+      renderAppUsage(msg);
     }
   }
 
@@ -280,8 +284,123 @@
     node.className = cls;
   }
 
-  /* ---- 自定义统计区间（2.2.15 · G）----
-     数字以宿主 netTotals.range 为准；选完区间只发 saveSettings，由宿主校验并回推，不做本地乐观更新。
+  /* ---- 应用用量（2.2.25 · KNET 自测）----
+     数据由宿主实时会话按进程统计，只存在本机；口径与 L1（网卡）不同源，不互相相加。
+     状态细分：off / notElevated / conflict / failed / paused / starting / running。 */
+  let lastAppUsage = null;
+
+  function appRangeData(m) {
+    if (!m || !m.ranges) return null;
+    return m.ranges[state.appRange] || m.ranges.today || null;
+  }
+
+  function appStateText(m) {
+    const st = m ? String(m.state || 'off') : 'off';
+    if (!m || m.enabled !== true) {
+      return { kind: 'off', main: t('net.appOff', '应用用量未开启'), sub: t('net.appOffSub', '开启后按进程统计收发；数据只存在本机') };
+    }
+    if (st === 'notElevated') return { kind: 'warn', main: t('net.appNeedAdmin', '需要管理员权限'), sub: t('net.appNeedAdminSub', '请以管理员身份重新启动本程序') };
+    if (st === 'conflict') return { kind: 'warn', main: t('net.appConflict', '会话被占用'), sub: t('net.appConflictSub', '另一个实例正在统计，关闭它或稍后重试') };
+    if (st === 'failed') return { kind: 'warn', main: t('net.appFailed', '启动失败'), sub: String(m.error || '') };
+    if (st === 'paused') return { kind: 'off', main: t('net.appPaused', '采集期间暂停'), sub: t('net.appPausedSub', '采集结束后自动恢复') };
+    if (st === 'starting') return { kind: 'off', main: t('net.appStarting', '正在启动…'), sub: '' };
+    return null;
+  }
+
+  function renderAppUsage(m) {
+    lastAppUsage = m || null;
+    const chk = $('chkNetAppUsage');
+    if (chk && m && typeof m.enabled === 'boolean') chk.checked = m.enabled === true;
+
+    const list = $('netAppList');
+    const empty = $('netAppEmpty');
+    const em = $('netAppEmptyMain');
+    const es = $('netAppEmptySub');
+    const stEl = $('netAppState');
+    const totalEl = $('netAppTotal');
+    if (!list || !empty) return;
+
+    const s = appStateText(m);
+    const r = appRangeData(m);
+    const rows = (!s && r && r.top) ? r.top.slice() : [];
+    const showEmpty = !!s || rows.length === 0;
+
+    if (totalEl) totalEl.textContent = (!s && r) ? fmtTotal(r.total || 0) : '—';
+    while (list.firstChild) list.removeChild(list.firstChild);
+
+    if (showEmpty) {
+      empty.hidden = false;
+      if (em) em.textContent = s ? s.main : t('net.appNoData', '还没有应用流量');
+      if (es) es.textContent = s ? s.sub : t('net.appNoDataSub', '有应用联网后，这里会出现排行');
+    } else {
+      empty.hidden = true;
+      const max = (rows[0] && rows[0].total) ? rows[0].total : 1;
+      rows.forEach((it) => {
+        const row = el('div', 'nt-app-row');
+        row.appendChild(el('span', 'nt-app-name', String(it.name || '—')));
+        const bar = el('span', 'nt-app-bar');
+        const fill = el('i');
+        fill.style.width = Math.max(2, Math.round(100 * (it.total || 0) / max)) + '%';
+        bar.appendChild(fill);
+        row.appendChild(bar);
+        const num = el('span', 'nt-app-num', '↓ ' + fmtTotal(it.r || 0) + ' · ↑ ' + fmtTotal(it.s || 0));
+        num.title = t('net.appRowTip', '下行 · 上行');
+        row.appendChild(num);
+        list.appendChild(row);
+      });
+      if (r && r.other > 0) {
+        const row = el('div', 'nt-app-row is-other');
+        row.appendChild(el('span', 'nt-app-name', t('net.appOther', '其他')));
+        const bar = el('span', 'nt-app-bar');
+        const fill = el('i');
+        fill.style.width = '100%';
+        bar.appendChild(fill);
+        row.appendChild(bar);
+        row.appendChild(el('span', 'nt-app-num', fmtTotal(r.other)));
+        list.appendChild(row);
+      }
+    }
+
+    if (stEl) {
+      let txt = '';
+      let warn = false;
+      if (m && m.enabled === true && !s) {
+        txt = t('net.appNote', '本程序实时统计 · 自启用起，不含启用前历史');
+        if (m.lost && m.lost > 0) {
+          warn = true;
+          txt += ' · ' + t('net.appLost', '可能不完整（丢事件 {n}）').replace('{n}', String(m.lost));
+        }
+      } else if (s && s.kind === 'warn') {
+        warn = true;
+      }
+      stEl.textContent = txt;
+      stEl.className = 'nt-app-state' + (warn ? ' is-warn' : '');
+    }
+  }
+
+  function initAppTools() {
+    const box = $('netAppRange');
+    if (!box || !box.addEventListener) return;
+    box.addEventListener('click', (ev) => {
+      const b = (ev.target && ev.target.closest) ? ev.target.closest('[data-range]') : null;
+      if (!b) return;
+      state.appRange = b.getAttribute('data-range') || 'today';
+      Array.prototype.forEach.call(box.querySelectorAll('[data-range]'), (x) => {
+        const on = (x === b);
+        if (x.classList) x.classList.toggle('is-on', on);
+        x.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      if (lastAppUsage) renderAppUsage(lastAppUsage);
+    });
+  }
+  initAppTools();
+
+  /* ---- 自定义统计区间（2.2.15 · G；2.2.20 两点选择）----
+     点「选择区间」= 新一轮选择：第一次点日期定起点，第二次点日期定终点并立即提交；
+     两次点击顺序颠倒时按日期早晚归一化；若第二次非法（>365 天 / 未来）则不提交，
+     再点第三次视为重新开始。日期按钮会被 renderCal 重建，必须在点击处理器里截断冒泡，
+     否则 document 的「点外面关闭」会把已摘除的目标当成外部点击而立刻关掉日历。
+     数字以宿主 netTotals.range 为准，不做本地乐观更新。
      区间不估算：宿主对「没有日明细且无法用整月补齐」的日期标 partial，界面如实标注。 */
   const cal = { open: false, view: null, from: '', to: '' };
 
@@ -338,7 +457,8 @@
     return Math.round((d2 - d1) / 86400000);
   }
   function updateCalFoot() {
-    if (!cal.from || !cal.to) { setCalTip(t('net.rangePickEnd', '再选结束日期')); return; }
+    if (!cal.from) { setCalTip(t('net.rangePickStart', '点第一个日期选起点')); return; }
+    if (!cal.to) { setCalTip(t('net.rangePickEnd', '再选结束日期')); return; }
     const span = calSpanDays();
     if (span < 0) { setCalTip(t('net.rangeInvalid', '请选择有效的起止日期')); return; }
     if (span > 365) { setCalTip(t('net.rangeSpanLimit', '跨度不能超过 365 天')); return; }
@@ -378,8 +498,9 @@
     cal.open = true;
     const ref = parseKey(state.range.to) || new Date();
     cal.view = new Date(ref.getFullYear(), ref.getMonth(), 1);
-    if (state.range.mode === 'custom') { cal.from = state.range.from; cal.to = state.range.to; }
-    else { cal.from = ''; cal.to = ''; }
+    /* 2.2.20：每次打开都是新一轮，绝不回填上次区间，否则第一次点击会被当成「第三次」而重置 */
+    cal.from = '';
+    cal.to = '';
     renderCal();
     box.hidden = false;
     /* 视口边界翻转：右侧放不下就贴右，底部放不下就向上展开 */
@@ -408,13 +529,24 @@
     renderCal();
   }
   function onCalDayClick(ev) {
+    // renderCal() 会重建日期按钮；若不截断冒泡，document 的「点外面关闭」会拿到已被摘掉的
+    // 旧按钮，contains() 判 false 而立刻关掉日历（用户表现为「点日期没反应」）。
+    if (ev && ev.stopPropagation) ev.stopPropagation();
     const b = ev && ev.target;
     const key = b && b.getAttribute ? b.getAttribute('data-day') : '';
     if (!key) return;
-    if (!cal.from || (cal.from && cal.to)) { cal.from = key; cal.to = ''; }
-    else if (key < cal.from) { cal.from = key; }
-    else { cal.to = key; }
+    if (!cal.from || (cal.from && cal.to)) {
+      // 第一次点击，或已有完整区间后的第三次点击：都作为新一轮的起点
+      cal.from = key;
+      cal.to = '';
+      renderCal();
+      return;
+    }
+    // 第二次点击：两次的先后顺序无所谓，按日历顺序归一化后直接提交
+    cal.to = key;
+    if (cal.to < cal.from) { const t0 = cal.from; cal.from = cal.to; cal.to = t0; }
     renderCal();
+    applyRange(cal.from, cal.to);
   }
   /* sink 仅供探针注入；真实路径发 saveSettings 由宿主校验落盘 */
   function applyRange(from, to, sink) {
@@ -456,9 +588,7 @@
       });
     }
     if ($('netCalCancel') && $('netCalCancel').addEventListener) $('netCalCancel').addEventListener('click', closeCal);
-    if ($('netCalApply') && $('netCalApply').addEventListener) {
-      $('netCalApply').addEventListener('click', () => { if (cal.from && cal.to) applyRange(cal.from, cal.to); });
-    }
+    /* 2.2.22：两点选完即提交，「应用」已移除；取消是日历里唯一的按钮 */
     if (document.addEventListener) {
       document.addEventListener('click', (ev) => {
         if (!cal.open) return;
@@ -959,9 +1089,24 @@
     setExportNote('');
     renderAlertIfRows(true);
     renderAgentState();
+    if (lastAppUsage) { try { renderAppUsage(lastAppUsage); } catch (e3) { } }
     renderRange();
     ifSig = '';
     renderIfFilter();
+  }
+
+  /* 2.2.22：网络设置默认折叠；所有阈值与开关控件仍在，只是收起，避免首屏信息过载 */
+  const settingsToggle = $('netSettingsToggle');
+  const settingsBody = $('netAlertBody');
+  if (settingsToggle && settingsBody) {
+    const setSettingsOpen = (open) => {
+      settingsBody.hidden = !open;
+      settingsToggle.setAttribute('aria-expanded', String(open));
+      settingsToggle.setAttribute('data-i18n', open ? 'net.settingsHide' : 'net.settingsToggle');
+      settingsToggle.textContent = t(open ? 'net.settingsHide' : 'net.settingsToggle', open ? '收起设置' : '展开设置');
+    };
+    settingsToggle.addEventListener('click', () => setSettingsOpen(settingsBody.hidden));
+    setSettingsOpen(false);
   }
 
   window.PerfNetwork = {
@@ -970,6 +1115,11 @@
     setAlertIf: setAlertIf, alertIfValue: alertIfValue, copyPktmonCommand: copyPktmonCommand,
     setScope: setScope, inScope: inScope,
     setRange: setRange, rangeLabel: rangeLabel, applyRange: applyRange, applyRangeMode: applyRangeMode,
-    setIfFilter: setIfFilter, applyIfFilter: applyIfFilter
+    openCal: openCal, closeCal: closeCal, cal: cal,
+    /* 探针用：直接喂日期键走真实点击处理器（迷你 DOM 桩的 addEventListener 是空实现） */
+    pickCalDay: function (key) { onCalDayClick({ target: { getAttribute: function () { return key; } } }); },
+    setIfFilter: setIfFilter, applyIfFilter: applyIfFilter,
+    /* 应用用量（2.2.25）：喂一条真实 netAppUsage 消息即可断言渲染结果 */
+    renderAppUsage: renderAppUsage
   };
 })();

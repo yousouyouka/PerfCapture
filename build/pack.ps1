@@ -50,6 +50,7 @@ $required = @(
     'capture-metrics.json',
     'extensions.json',
     'build\launcher.cs',
+    'build\agent-launcher.cs',
     'build\setup-core.cs',
     'build\setup-ui.cs',
     'build\setup-dpi.manifest',
@@ -107,6 +108,15 @@ $appManifest = Join-Path $buildDir 'app.manifest'
 & $csc /nologo /target:winexe /platform:anycpu "/win32icon:$ico" "/win32manifest:$appManifest" "/out:$exeOut" /r:System.Windows.Forms.dll $cs 2>&1 | ForEach-Object { "     $_" }
 if (-not (Test-Path $exeOut)) { throw 'PerfCapture.exe 编译失败' }
 Write-Host "  ✅ 启动器已编译: $([math]::Round((Get-Item $exeOut).Length/1KB)) KB"
+
+# 后台代理启动器：GUI 子系统 + asInvoker（不带 app.manifest），自身无控制台；
+# 用 CreateNoWindow 启动 powershell.exe，从源头避免 Interactive 任务闪黑窗。
+# 注意：不能复用 PerfCapture.exe（它带 requireAdministrator 清单，Limited 任务会弹 UAC）。
+$agentExeOut = Join-Path $stage 'PerfCaptureAgent.exe'
+$agentCs = Join-Path $buildDir 'agent-launcher.cs'
+& $csc /nologo /target:winexe /platform:anycpu "/out:$agentExeOut" $agentCs 2>&1 | ForEach-Object { "     $_" }
+if (-not (Test-Path $agentExeOut)) { throw 'PerfCaptureAgent.exe 编译失败' }
+Write-Host "  ✅ 后台代理启动器已编译: $([math]::Round((Get-Item $agentExeOut).Length/1KB)) KB"
 
 # ---------- 4. 绝对路径审计 ----------
 $leaks = @()

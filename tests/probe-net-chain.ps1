@@ -27,6 +27,8 @@ $daysPath = Join-Path $traffic 'days.json'
 $claimPath = Join-Path $traffic 'collector.json'
 $statePath = Join-Path $traffic 'agent.json'
 $stopPath = Join-Path $traffic 'agent.stop'
+# 与用户真实后台代理隔离（它持全局锁时，测试代理会一启动就退出）
+$script:ProbeMutex = 'Local\PerfCapture-NetAgent-Chain-' + $PID
 
 # ---- 桩：宿主环境 ----
 $script:DataDir = $work
@@ -57,7 +59,8 @@ function Start-NetAgent {
     $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @(
         '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'src\agent\net-agent.ps1'),
         '-DataDir', $work, '-ProviderScript', $provFile,
-        '-IntervalMs', 200, '-FlushSec', 1, '-ClaimWaitSec', 10) `
+        '-IntervalMs', 200, '-FlushSec', 1, '-ClaimWaitSec', 10,
+        '-MutexName', $script:ProbeMutex) `
         -PassThru -WindowStyle Hidden
     $script:StubAgentProc = $p
 }

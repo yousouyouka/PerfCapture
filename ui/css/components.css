@@ -248,6 +248,8 @@ body.is-col-resizing * { cursor: col-resize !important; user-select: none !impor
               box-shadow 0.15s ease, transform 0.06s ease;
   white-space: nowrap;
 }
+/* 类选择器的 display 会盖过 [hidden] 的 UA 样式：不显式关掉，「停止采集」在未采集时会一直显示 */
+.btn[hidden] { display: none; }
 .btn:active { transform: translateY(1px); }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 .btn-primary {

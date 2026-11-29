@@ -86,6 +86,12 @@ Assert ($r2.visible -eq $true) '点击后网络页显示'
 $netStartSent = ($script:UiMsgs | Where-Object { $_ -match 'netStart' }).Count -gt 0
 Assert $netStartSent '进页面已自动发送 netStart 命令'
 
+# 2.2.22：设置区默认折叠；下面要量阈值控件尺寸，先点开，测完再收起
+$null = Exec "(function(){var b=document.getElementById('netSettingsToggle'); if(b)b.click(); return true;})()"
+Pump 250
+$settingsOpen = Exec "(function(){return JSON.stringify({open:!document.getElementById('netAlertBody').hidden});})()"
+Assert ($settingsOpen.open -eq $true) '点「展开设置」后阈值控件可见'
+
 # ---- 2. 注入两帧样本并回读渲染 ----
 $inject = @'
 (function(){
@@ -334,7 +340,7 @@ Assert ($r8.badges -ge 4) '口径表每层都有来源角标'
 Assert ($r8.totalBadges -eq 6) '汇总六个数字/筛选旁都有 L1 角标（实际 ' + $r8.totalBadges + '）'
 Assert ($r8.ph -ne '' -and $r8.ph -notmatch 'net\.') '搜索框占位文案已渲染（不是 key）'
 Assert ([double]$r8.openH -gt 80) '展开后口径表有实际高度（实际 ' + $r8.openH + '）'
-Assert ($r8.thCount -eq 6 -and $r8.thList -match '本地接口') "连接表新增「本地接口」列（实际 '$($r8.thList)'）"
+Assert ($r8.thCount -eq 6 -and $r8.thList -match '本机网卡') "连接表新增「本机网卡」列（实际 '$($r8.thList)'）"
 Assert ($r8.ifA -eq 'WLAN' -and $r8.ifAKind -eq 'wifi') "有归因的连接显示接口名与种类（实际 '$($r8.ifA)' / '$($r8.ifAKind)'）"
 Assert ($r8.ifB -eq '—') "无法归因的连接显示 —（实际 '$($r8.ifB)'）"
 $r9 = Exec "(function(){ var zh=t('net.calL1'); setLanguage('en-US'); var en=t('net.calL1'); var allOpt=document.querySelector('#netConnSvc option').textContent; setLanguage('ja-JP'); var ja=t('net.calL1'); setLanguage('zh-CN'); return JSON.stringify({ zh: zh, en: en, ja: ja, allOpt: allOpt }); })()"
@@ -476,9 +482,9 @@ Assert ([double]$r16.urlW -gt 200 -and [double]$r16.urlW -le ([double]$r16.cardW
 Assert ($r16.hasOn -eq $true -and $r16.onChecked -eq $false) 'webhook 开关存在且默认关闭'
 Assert ($r16.hasEvents -eq $true -and $r16.capChecked -eq $true) '两个事件勾选存在且默认为开'
 Assert ($r16.btnText -eq '发送测试') "测试按钮文案已渲染（实际 '$($r16.btnText)'）"
-Assert ($r16.hint -match '白名单') '说明文案已渲染（不是 key 原文）'
+Assert ($r16.hint -match '飞书|企业微信') '说明文案已渲染（不是 key 原文）'
 $r17 = Exec "(function(){ setLanguage('ja-JP'); var t1=document.querySelector('[data-i18n=""settings.webhook""]').textContent.trim(); setLanguage('zh-CN'); return JSON.stringify({ ja: t1 }); })()"
-Assert ($r17.ja -eq '通知（webhook）') "webhook 卡标题跟随语言切换（实际 '$($r17.ja)'）"
+Assert ($r17.ja -eq '通知') "消息通知卡标题跟随语言切换（实际 '$($r17.ja)'）"
 $null = Exec "document.querySelector('button.nav-item[data-page=""network""]').click(); true"
 
 # ---- 11. 批次 G（2.2.15）：统计区间日历 ----
@@ -495,7 +501,7 @@ $r18 = Exec @"
   return JSON.stringify({ open: !box.hidden, displayBefore: displayBefore, displayAfter: getComputedStyle(box).display,
     w: r.width, h: r.height, right: r.right, bottom: r.bottom,
     vw: window.innerWidth, vh: window.innerHeight, days: days,
-    applyText: document.getElementById('netCalApply').textContent.trim(),
+    cancelText: document.getElementById('netCalCancel').textContent.trim(),
     stateText: document.getElementById('netAgentState').textContent });
 })()
 "@
@@ -504,7 +510,7 @@ Assert ($r18.open -eq $true -and $r18.displayAfter -ne 'none') '点「选择区�
 Assert ([double]$r18.w -gt 200 -and [double]$r18.h -gt 150) "日历有实际尺寸（$($r18.w)x$($r18.h)）"
 Assert ([double]$r18.right -le ([double]$r18.vw + 1) -and [double]$r18.bottom -le ([double]$r18.vh + 1)) "日历不溢出视口（$($r18.right)/$($r18.vw) · $($r18.bottom)/$($r18.vh)）"
 Assert ($r18.days -ge 28) "日历渲染当月日期（$($r18.days) 天）"
-Assert ($r18.applyText -eq '应用') '应用按钮文案已渲染'
+Assert ($r18.cancelText -eq '取消') '两点选完即提交，日历只留「取消」按钮'
 Assert ($r18.stateText -match '后台累计未开启') "后台累计状态行默认文案（实际 '$($r18.stateText)'）"
 
 $r18b = Exec @"
@@ -523,6 +529,7 @@ $r18b = Exec @"
 Assert ($r18b.afterOutside -eq 'none') "点别处关闭日历（display=$($r18b.afterOutside)）"
 Assert ($r18b.reopened -ne 'none' -and $r18b.afterCancel -eq 'none') '取消按钮关闭日历'
 
+$sentRangeBefore = ($script:UiMsgs | Where-Object { $_ -match 'netRange' }).Count
 $r19 = Exec @"
 (function(){
   document.getElementById('netRangeBtn').click();
@@ -530,18 +537,43 @@ $r19 = Exec @"
   var list = function(){ return Array.prototype.slice.call(grid.querySelectorAll('[data-day]')); };
   if (list().length < 5) return JSON.stringify({ ok: false });
   list()[1].click();
+  var firstFrom = window.PerfNetwork.cal.from;
+  var firstTo = window.PerfNetwork.cal.to;
+  var tipAfterFirst = document.getElementById('netCalTip').textContent;
+  var hiddenAfterFirst = document.getElementById('netCal').hidden;
   list()[4].click();
-  var tip = document.getElementById('netCalTip').textContent;
-  document.getElementById('netCalApply').click();
-  return JSON.stringify({ ok: true, tip: tip, hidden: document.getElementById('netCal').hidden,
-    display: getComputedStyle(document.getElementById('netCal')).display });
+  var cal = window.PerfNetwork.cal;
+  var box = document.getElementById('netCal');
+  return JSON.stringify({ ok: true, firstFrom: firstFrom, firstTo: firstTo, tipAfterFirst: tipAfterFirst,
+    hiddenAfterFirst: hiddenAfterFirst, from: cal.from, to: cal.to, hidden: box.hidden,
+    display: getComputedStyle(box).display });
 })()
 "@
 Pump 250
-$sentRange = ($script:UiMsgs | Where-Object { $_ -match 'netRange' }).Count -gt 0
-Assert ($r19.hidden -eq $true) '选完起止并应用后日历关闭' '应用后日历没有关闭'
-Assert ($r19.display -eq 'none') "应用后日历计算样式为 none（display=$($r19.display)）"
-Assert $sentRange '应用区间后已发送 saveSettings(netRange)' ('没有收到 netRange 命令；最近消息: ' + (($script:UiMsgs | Select-Object -Last 1) -join ''))
+$sentRangeAfter = ($script:UiMsgs | Where-Object { $_ -match 'netRange' }).Count
+Assert ($r19.ok -eq $true) '日历能渲染可点击的日期按钮'
+Assert ([bool]$r19.firstFrom -and -not [bool]$r19.firstTo) '第一次点日期只设起点'
+Assert ($r19.hiddenAfterFirst -eq $false) '第一次点日期后日历保持展开（否则无法再点终点）' "第一次点日期后日历被误关（hidden=$($r19.hiddenAfterFirst)）"
+Assert ($r19.tipAfterFirst -match '结束') '第一次点日期后提示再选终点' "第一次点日期后提示不对（实际 '$($r19.tipAfterFirst)'）"
+Assert ([bool]$r19.from -and [bool]$r19.to -and ([string]$r19.from -lt [string]$r19.to)) '第二次点日期形成完整区间'
+Assert ($r19.hidden -eq $true) '第二次点日期后日历自动关闭（无需再点应用）' '两次点选后日历没有关闭'
+Assert ($r19.display -eq 'none') "自动关闭后计算样式为 none（display=$($r19.display)）"
+Assert ($sentRangeAfter -gt $sentRangeBefore) '两次点日期即发送 saveSettings(netRange)' ('没有收到 netRange 命令；最近消息: ' + (($script:UiMsgs | Select-Object -Last 1) -join ''))
+
+$r19b = Exec @"
+(function(){
+  document.getElementById('netRangeBtn').click();
+  var grid = document.getElementById('netCalGrid');
+  var list = function(){ return Array.prototype.slice.call(grid.querySelectorAll('[data-day]')); };
+  var fresh = { from: window.PerfNetwork.cal.from, to: window.PerfNetwork.cal.to };
+  if (list().length < 3) return JSON.stringify({ ok: false, fresh: fresh });
+  list()[2].click();
+  return JSON.stringify({ ok: true, fresh: fresh, from: window.PerfNetwork.cal.from, to: window.PerfNetwork.cal.to });
+})()
+"@
+Assert ($r19b.ok -eq $true -and -not [bool]$r19b.fresh.from -and -not [bool]$r19b.fresh.to) '重新打开日历是新一轮（旧区间不回填）'
+Assert ([bool]$r19b.from -and -not [bool]$r19b.to) '新一轮第一次点日期仍是起点（第三点重置语义）'
+$null = Exec "document.getElementById('netCalCancel').click(); true"
 
 $r20 = Exec @"
 (function(){
@@ -580,6 +612,69 @@ Assert ($r21.optList -match 'WLAN' -and $r21.optList -match 'Ethernet') "下拉�
 Assert ($r21.subBefore -match '全部接口') "默认副标题为全部接口（实际 '$($r21.subBefore)'）"
 Assert $sentIf '选择接口后发送 netIfFilter 保存命令' '没有收到 netIfFilter 命令'
 Assert ($r21.subAfter -eq $r21.subBefore) '界面不做乐观更新（等宿主回传生效值）'
+
+# ---- 13. 2.2.25：应用用量卡（KNET 自测）状态与区间 ----
+$r22 = Exec @"
+(function(){
+  handleMessage({ type:'netAppUsage', enabled:false, state:'off', error:'', lost:0, ranges:{} });
+  return JSON.stringify({
+    chk: document.getElementById('chkNetAppUsage').checked,
+    main: document.getElementById('netAppEmptyMain').textContent,
+    rows: document.getElementById('netAppList').children.length,
+    total: document.getElementById('netAppTotal').textContent,
+    src: (document.querySelector('.net-app .nt-src') || {}).textContent || ''
+  });
+})()
+"@
+Assert ($r22.chk -eq $false) '未开启时复选框为未勾选'
+Assert ($r22.main -match '未开启') "未开启时显示引导文案（实际 '$($r22.main)'）"
+Assert ($r22.rows -eq 0 -and $r22.total -eq '—') '未开启时不显示排行与数字'
+Assert ($r22.src -match '本程序') "来源徽标标为本程序（实际 '$($r22.src)'）"
+
+$r23 = Exec @"
+(function(){
+  handleMessage({ type:'netAppUsage', enabled:true, state:'running', error:'', lost:0, ranges:{
+    today:{ total:3150, other:0, top:[{name:'a.exe',r:3000,s:150,total:3150},{name:'b.exe',r:50,s:10,total:60}] },
+    d7:{ total:9999, other:123, top:[{name:'c.exe',r:9000,s:999,total:9999}] },
+    d30:{ total:12345, other:0, top:[{name:'d.exe',r:1,s:1,total:2}] } } });
+  var t0 = document.getElementById('netAppTotal').textContent;
+  var rows0 = document.getElementById('netAppList').children.length;
+  var bar = document.querySelector('#netAppList .nt-app-bar > i');
+  var w = bar ? bar.style.width : '';
+  document.querySelector('#netAppRange [data-range="d7"]').click();
+  var t7 = document.getElementById('netAppTotal').textContent;
+  var rows7 = document.getElementById('netAppList').children.length;
+  var otherRow = document.querySelector('#netAppList .is-other .nt-app-name');
+  return JSON.stringify({ chk: document.getElementById('chkNetAppUsage').checked, t0:t0, rows0:rows0, width:w,
+    t7:t7, rows7:rows7, other: otherRow ? otherRow.textContent : '',
+    emptyHidden: document.getElementById('netAppEmpty').hidden,
+    state: document.getElementById('netAppState').textContent });
+})()
+"@
+Assert ($r23.chk -eq $true) '宿主回传 enabled=true 时复选框跟随勾选'
+Assert ($r23.rows0 -eq 2) "今日排行渲染 2 行（实际 $($r23.rows0)）"
+Assert ($r23.width -match '%') "占比条宽度已设置（实际 '$($r23.width)'）"
+Assert ($r23.t0 -ne '—' -and $r23.t7 -ne '—' -and $r23.t0 -ne $r23.t7) '切换区间后合计重新计算'
+Assert ($r23.rows7 -eq 2 -and $r23.other -match '其他') '近 7 天包含「其他」聚合行'
+Assert ($r23.emptyHidden -eq $true) '有数据时空状态隐藏'
+Assert ($r23.state -match '本程序') '状态行标注来源与口径'
+
+$r24 = Exec @"
+(function(){
+  handleMessage({ type:'netAppUsage', enabled:true, state:'paused', error:'', lost:0, ranges:{} });
+  var paused = document.getElementById('netAppEmptyMain').textContent;
+  handleMessage({ type:'netAppUsage', enabled:true, state:'notElevated', error:'', lost:0, ranges:{} });
+  var admin = document.getElementById('netAppEmptyMain').textContent;
+  return JSON.stringify({ paused: paused, admin: admin });
+})()
+"@
+Assert ($r24.paused -match '暂停') "采集期间显示暂停（实际 '$($r24.paused)'）"
+Assert ($r24.admin -match '管理员') "未提权显示需要管理员（实际 '$($r24.admin)'）"
+
+$null = Exec "document.getElementById('chkNetAppUsage').click(); true"
+Pump 250
+$sentApp = ($script:UiMsgs | Where-Object { $_ -match 'netAppUsage' }).Count -gt 0
+Assert $sentApp '切换应用用量开关发送 netAppUsage 保存命令' '没有收到 netAppUsage 命令'
 
 if ($fail -eq 0) { Ok '网络页真 WebView2 自证全部通过' } else { Write-Host "失败 $fail 项" -ForegroundColor Red }
 try { $form.Dispose() } catch { }

@@ -1,4 +1,4 @@
-/* 事件绑定与启动 */
+﻿/* 事件绑定与启动 */
 
 /* ── 事件绑定 ── */
 /* 主题切换已移到设置页；顶栏不再有全局设置入口 */
@@ -145,6 +145,7 @@ function saveSettings() {
       netAlertMonthMB: parseInt($('#netAlertMonth').value, 10) || 0,
       netKeepDays: parseInt($('#netKeepDays').value, 10) || 400,
       netBackground: !!$('#chkNetBackground').checked,
+      netAppUsage: !!($('#chkNetAppUsage') && $('#chkNetAppUsage').checked),
       netTotalScope: ($('#netTotalScopeSel') && $('#netTotalScopeSel').value === 'all') ? 'all' : 'physical',
       netAlertIfMB: (window.PerfNetwork && window.PerfNetwork.alertIfValue)
         ? window.PerfNetwork.alertIfValue() : {},
@@ -170,7 +171,7 @@ function saveSettings() {
 ['#seconds', '#chkMin', '#chkSound'].forEach(sel => {
   $(sel).addEventListener('change', () => { if (sel === '#seconds') markPresetCustom(); saveSettings(); });
 });
-['#netAlertDay', '#netAlertMonth', '#netKeepDays', '#netTotalScopeSel'].forEach(sel => {
+['#netAlertDay', '#netAlertMonth', '#netKeepDays', '#netTotalScopeSel', '#chkNetAppUsage'].forEach(sel => {
   $(sel).addEventListener('change', () => saveSettings());
 });
 const netBgEl = $('#chkNetBackground');

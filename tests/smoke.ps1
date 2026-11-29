@@ -18,7 +18,7 @@ $structure = @(
     'src\PerfCapture.ps1',
     'src\app\00-Prelude.ps1', 'src\app\05-Paths.ps1', 'src\app\10-Bootstrap.ps1',
     'src\app\15-Logging.ps1', 'src\app\20-Settings.ps1', 'src\app\30-Tools.ps1',
-    'src\app\platform-rules.ps1', 'src\app\vendor-sensor.ps1', 'src\app\cpu-throttle.ps1',
+    'src\app\platform-rules.ps1', 'src\app\sys-events.ps1', 'src\app\vendor-sensor.ps1', 'src\app\cpu-throttle.ps1',
     'src\app\35-Metrics.ps1', 'src\app\36-NetMetrics.ps1', 'src\app\55-Overlay.ps1',
     'src\app\40-Bridge.ps1', 'src\app\50-Host.ps1', 'src\app\60-Capture.ps1', 'src\app\68-UpdateWrapper.ps1', 'src\app\rtss-shm.ps1', 'src\app\80-Extensions.ps1', 'src\app\85-ExtensionProvision.ps1', 'src\app\90-Main.ps1',
     'src\engine\Measure-GamePerf.ps1',
@@ -182,6 +182,8 @@ if ($splitJs -match 'opts\.size\(\) \+') { Bad 'split.js 仍按当前尺寸累�
 # 1.4.1 起终端不再提供拖动条（终端自身有滚动条，够用了）
 if ($idx -match 'splitTerm') { Bad 'index.html 仍有终端拖动条（1.4.1 已移除）' }
 if ($cmpCss -match 'splitter-row') { Bad 'components.css 仍有 splitter-row 残留' }
+# 2.2.21：.btn 自带 display:inline-flex 会盖过 [hidden] 的 UA 样式，漏掉会让「停止采集」常驻
+if ($cmpCss -notmatch '\.btn\[hidden\]\s*\{\s*display:\s*none') { Bad 'components.css 缺 .btn[hidden] 规则（停止采集按钮一直显示）' }
 
 # ---------- 5d. 终端面积与拉长契约 ----------
 $termCss = Get-Content (Join-Path $root 'ui\css\terminal.css') -Raw -Encoding UTF8
@@ -1047,10 +1049,24 @@ foreach ($nid in 'netKeepDays', 'netAlertIfRows', 'netAlertReset', 'net.alertRes
 $iNet = $idx.IndexOf('js/network.js')
 $iMain = $idx.IndexOf('js/main.js')
 if ($iNet -lt 0 -or $iMain -lt 0 -or $iNet -gt $iMain) { Bad 'network.js 必须在 main.js 之前加载' }
-foreach ($nk in 'nav.network', 'net.title', 'net.stateOn', 'net.stateOff', 'net.totalRecv', 'net.totalSent', 'net.totals', 'net.kind.wifi', 'net.kind.virtual', 'net.status.Up', 'net.caliber', 'net.alertHint', 'net.today', 'net.histTitle', 'net.histDays', 'net.histMonths', 'net.histEmpty', 'settings.net', 'settings.netAlert', 'settings.netAlertHint', 'settings.netDay', 'settings.netMonth', 'settings.hotkeysHint2', 'net.connTitle', 'net.colProc', 'net.colRemote', 'net.colSvc', 'net.connEmpty', 'settings.netDns', 'settings.netDnsHint', 'net.exportCsv', 'net.exportJson', 'net.exportNoteEmpty', 'net.exportNoteDone', 'net.exportNoteFail', 'net.keepDays', 'net.alertIfTitle', 'net.alertIfHint', 'net.alertIfEmpty', 'net.alertReset', 'net.alertResetNote', 'net.alertResetHint', 'net.colIf', 'net.connIfUnknown', 'settings.webhook', 'settings.webhookHint', 'settings.webhookCapture', 'settings.webhookNet', 'settings.webhookOk', 'settings.webhookFail', 'net.bgToggle', 'net.bgOff', 'net.bgOn', 'net.bgStale', 'net.bgDead', 'net.bgHint', 'net.range', 'net.rangePick', 'net.rangeLast7', 'net.rangeLast30', 'net.rangeThisMonth', 'net.rangeLast90', 'net.rangeApply', 'net.rangeSpanLimit', 'net.calW0', 'net.calW6', 'net.ifFilter', 'net.ifAll', 'net.ifUnavailable', 'capture.item.nettraffic', 'report.net.title', 'report.net.unable') {
+foreach ($nk in 'nav.network', 'net.title', 'net.stateOn', 'net.stateOff', 'net.totalRecv', 'net.totalSent', 'net.totals', 'net.kind.wifi', 'net.kind.virtual', 'net.status.Up', 'net.caliber', 'net.alertHint', 'net.today', 'net.histTitle', 'net.histDays', 'net.histMonths', 'net.histEmpty', 'settings.net', 'settings.netAlert', 'settings.netAlertHint', 'settings.netDay', 'settings.netMonth', 'settings.hotkeysHint2', 'net.connTitle', 'net.colProc', 'net.colRemote', 'net.colSvc', 'net.connEmpty', 'settings.netDns', 'settings.netDnsHint', 'net.exportCsv', 'net.exportJson', 'net.exportNoteEmpty', 'net.exportNoteDone', 'net.exportNoteFail', 'net.keepDays', 'net.alertIfTitle', 'net.alertIfHint', 'net.alertIfEmpty', 'net.alertReset', 'net.alertResetNote', 'net.alertResetHint', 'net.colIf', 'net.connIfUnknown', 'settings.webhook', 'settings.webhookHint', 'settings.webhookCapture', 'settings.webhookNet', 'settings.webhookOk', 'settings.webhookFail', 'net.bgToggle', 'net.bgOff', 'net.bgOn', 'net.bgStale', 'net.bgDead', 'net.bgHint', 'net.appTitle', 'net.appOff', 'net.appPaused', 'net.appNoData', 'net.appNeedAdmin', 'net.appOther', 'net.appNote', 'net.appLost', 'net.range', 'net.rangePick', 'net.rangeLast7', 'net.rangeLast30', 'net.rangeThisMonth', 'net.rangeLast90', 'net.rangeApply', 'net.rangeSpanLimit', 'net.calW0', 'net.calW6', 'net.ifFilter', 'net.ifAll', 'net.ifUnavailable', 'capture.item.nettraffic', 'report.net.title', 'report.net.unable') {
     $n2 = ([regex]::Matches($i18nText, [regex]::Escape("'" + $nk + "':"))).Count
     if ($n2 -lt 3) { Bad "i18n 缺 $nk（三语都要有，现仅 $n2 处）" }
 }
+
+# ---------- 5n-1b. 应用用量（2.2.25 · KNET 自测）契约 ----------
+$appEntryTxt = Get-Content (Join-Path $root 'src\PerfCapture.ps1') -Raw -Encoding UTF8
+if ($appEntryTxt -match '38-NetAppUsage\.ps1') { Ok '入口已登记 38-NetAppUsage.ps1' } else { Bad '入口未登记 38-NetAppUsage.ps1' }
+$setTxt2 = Get-Content (Join-Path $root 'src\app\20-Settings.ps1') -Raw -Encoding UTF8
+if ($setTxt2 -match "'netAppUsage'" -and $setTxt2 -match 'netAppUsage = \$false') { Ok '设置层有 netAppUsage 默认值与校验' } else { Bad '设置层缺 netAppUsage 默认值/校验' }
+$capTxt2 = Get-Content (Join-Path $root 'src\app\60-Capture.ps1') -Raw -Encoding UTF8
+if ($capTxt2 -match 'netAppUsage' -and $capTxt2 -match 'Suspend-NetAppUsageForCapture' -and $capTxt2 -match 'Resume-NetAppUsageAfterCapture') { Ok '采集互斥已接线（暂停/恢复）' } else { Bad '采集互斥未接线' }
+$mainTxt2 = Get-Content (Join-Path $root 'src\app\90-Main.ps1') -Raw -Encoding UTF8
+if ($mainTxt2 -match 'Flush-NetAppUsageOnExit') { Ok '退出时停会话并落盘' } else { Bad '退出未接 Flush-NetAppUsageOnExit' }
+$idxTxt2 = Get-Content (Join-Path $root 'ui\index.html') -Raw -Encoding UTF8
+if ($idxTxt2 -match 'chkNetAppUsage' -and $idxTxt2 -match 'netAppRange') { Ok '网络页有应用用量卡' } else { Bad '网络页缺应用用量卡' }
+$jsTxt2 = Get-Content (Join-Path $root 'ui\js\bridge.js') -Raw -Encoding UTF8
+if ($jsTxt2 -match "case 'netAppUsage'") { Ok 'bridge 转发 netAppUsage' } else { Bad 'bridge 未转发 netAppUsage' }
 
 # ---------- 5n-2. 平台覆盖与数据源规则（v2.1.10） ----------
 # 规则先行：没有规则文档就不允许有对应实现（防止「先写功能、后补口径」）
@@ -1091,8 +1107,32 @@ foreach ($need in 'Microsoft-Windows-Kernel-Processor-Power', 'CapDurationInSeco
 if ($thrPs -match 'IA32_THERM_STATUS|Rdmsr|NtQuerySystemInformation') { Bad 'cpu-throttle.ps1 试图读 MSR（需内核驱动，规则禁止）' }
 # 入口必须加载三个模块（顺序：platform 先于 vendor）
 $entryPsX = Get-Content (Join-Path $root 'src\PerfCapture.ps1') -Raw -Encoding UTF8
-foreach ($need in 'platform-rules.ps1', 'vendor-sensor.ps1', 'cpu-throttle.ps1') {
+foreach ($need in 'platform-rules.ps1', 'sys-events.ps1', 'vendor-sensor.ps1', 'cpu-throttle.ps1') {
     if ($entryPsX -notmatch [regex]::Escape($need)) { Bad "入口未加载 $need" }
+}
+# P1 系统日志数据层：只读、白名单数据驱动、N/A 降级、窗口与聚合纪律
+$sysEvPs = Get-Content (Join-Path $root 'src\app\sys-events.ps1') -Raw -Encoding UTF8
+foreach ($need in '$script:SysEventRules', 'Test-SysEventLogReadable', 'ConvertFrom-SysEventXml',
+                  'Get-SysEvents', 'Get-SysEventFindings', 'logUnavailable', 'truncated',
+                  'SysEventAggregateWindowSec', 'scannedFrom', 'i18nKey') {
+    if ($sysEvPs -notmatch [regex]::Escape($need)) { Bad "sys-events.ps1 缺 $need" }
+}
+if ($sysEvPs -match 'LogName\s*=\s*''Security''|Get-WinEvent\s+-Path|Write-EventLog|New-EventLog') {
+    Bad 'sys-events.ps1 越界：读 Security 日志 / 解析 evtx 文件 / 写事件日志'
+}
+if ($sysEvPs -notmatch 'StartTime = \$From' -or $sysEvPs -notmatch 'EndTime = \$To') { Bad 'sys-events.ps1 未按窗口查询' }
+if ($sysEvPs -notmatch '\$t -lt \$From -or \$t -gt \$To') { Bad 'sys-events.ps1 未在内存里二次过滤窗口外事件' }
+# P2 报告层：引擎必须在采集窗口内抓一次并写报告 JSON；前端三语与四种状态齐全
+$engPsP2 = Get-Content (Join-Path $root 'src\engine\Measure-GamePerf.ps1') -Raw -Encoding UTF8
+foreach ($need in "'sys-events.ps1'", 'Get-SysEvents -From $capStartTime -To $capEndTime', 'sysEvents        = $sysEvents', 'moduleUnavailable', 'queryFailed') {
+    if ($engPsP2 -notmatch [regex]::Escape($need)) { Bad "引擎缺 P2 接入标记 $need" }
+}
+if ($engPsP2 -notmatch '系统日志检查（本次采集期间）' -or $engPsP2 -notmatch '未记录到相关事件') {
+    Bad '导出 HTML 报告缺系统日志节或「未记录到」文案'
+}
+$repJsP2 = Get-Content (Join-Path $root 'ui\js\report.js') -Raw -Encoding UTF8
+foreach ($need in 'function sysEventsBlock', 'html += sysEventsBlock(r)', 'report.sysEvents.logUnavailable', 'report.sysEvents.none', 'it.i18nKey') {
+    if ($repJsP2 -notmatch [regex]::Escape($need)) { Bad "report.js 缺 P2 标记 $need" }
 }
 $iPlat = $entryPsX.IndexOf('platform-rules.ps1')
 $iVen = $entryPsX.IndexOf('vendor-sensor.ps1')
@@ -1305,9 +1345,25 @@ foreach ($need in 'Local\PerfCapture-NetAgent', 'agent.stop', 'ClaimWaitSec', 'C
 }
 # 2.2.18：代理必须自隐藏控制台，否则 Interactive 计划任务会弹黑窗、用户一关就等于停掉累计
 if ($agentPs -notmatch 'Hide-AgentConsole') { Bad 'net-agent.ps1 缺 Hide-AgentConsole 自隐藏入口' }
+# 2.2.19：从源头消除控制台——GUI helper + CreateNoWindow，Hide 只作旧包兜底
+$agentHelperCs = Get-Content (Join-Path $root 'build\agent-launcher.cs') -Raw -Encoding UTF8
+foreach ($need in 'CreateNoWindow', 'ProcessWindowStyle.Hidden', 'net-agent.ps1', 'WaitForExit') {
+    if ($agentHelperCs -notmatch [regex]::Escape($need)) { Bad "agent-launcher.cs 缺 $need" }
+}
+$packPsWin = Get-Content (Join-Path $root 'build\pack.ps1') -Raw -Encoding UTF8
+if ($packPsWin -notmatch 'agent-launcher\.cs' -or $packPsWin -notmatch 'PerfCaptureAgent\.exe') {
+    Bad 'pack.ps1 未编译/分发 PerfCaptureAgent.exe'
+}
+if (-not (Test-Path (Join-Path $root 'tests\probe-net-agent-window.ps1'))) {
+    Bad '缺无控制台窗口探针 tests\probe-net-agent-window.ps1'
+}
 $agentHostPs = Get-Content (Join-Path $root 'src\app\37-NetAgent.ps1') -Raw -Encoding UTF8
-foreach ($need in 'PerfCapture-NetAgent', 'RunLevel Limited', 'Enter-NetReadOnly', 'Exit-NetReadOnly', 'Update-NetWriterMode', 'Sync-NetBackground', 'Test-NetClaimAvailable', 'procAlive', 'NetAgentStaleSec') {
+foreach ($need in 'PerfCapture-NetAgent', 'RunLevel Limited', 'Enter-NetReadOnly', 'Exit-NetReadOnly', 'Update-NetWriterMode', 'Sync-NetBackground', 'Test-NetClaimAvailable', 'procAlive', 'NetAgentStaleSec', 'Get-NetAgentLauncher', 'PerfCaptureAgent.exe', 'taskStale') {
     if ($agentHostPs -notmatch [regex]::Escape($need)) { Bad "37-NetAgent.ps1 缺 $need" }
+}
+$bootstrapWin = Get-Content (Join-Path $root 'src\app\10-Bootstrap.ps1') -Raw -Encoding UTF8
+if ($bootstrapWin -notmatch [regex]::Escape('Join-Path $script:Root ''PerfCapture.exe''') -or $bootstrapWin -notmatch [regex]::Escape('-FilePath $launcher -Verb RunAs')) {
+    Bad '10-Bootstrap.ps1 提权仍直接拉 PowerShell（会闪控制台）'
 }
 if ($agentHostPs -match 'RunLevel Highest') { Bad '后台累计代理不得使用最高权限（与自启任务混淆）' }
 if ($agentHostPs -match 'HKCU.*Run') { Bad '后台累计不得退回 Run 登录项（会闪窗且不隐藏）' }
@@ -1334,6 +1390,12 @@ foreach ($need in 'Get-NetRangeBounds', 'Get-NetAggregate', 'partial', 'daysCove
 }
 if ($idx -notmatch 'netRangeBtn' -or $idx -notmatch 'netCalGrid' -or $idx -notmatch 'netCalQuick') { Bad 'index.html 缺区间按钮/日历浮层' }
 if ($idx -match 'id="netMonth"') { Bad '「本月」格应已替换为「区间」格' }
+# 2.2.20：两点选区间——打开清空、首点起点、次点提交、第三点重置
+foreach ($need in 'net.rangePickStart', 'pickCalDay', 'applyRange(cal.from, cal.to)', 'ev.stopPropagation') {
+    if ($netJs -notmatch [regex]::Escape($need)) { Bad "network.js 缺两点选区间要素 $need" }
+}
+$nStartTip = ([regex]::Matches($i18nText, [regex]::Escape("'net.rangePickStart':"))).Count
+if ($nStartTip -ne 3) { Bad "i18n 缺 net.rangePickStart 三语文案（实际 $nStartTip）" }
 # 2.2.15 批次 H：接口筛选
 if ($setPsBg -notmatch "netIfFilter\s*=\s*''") { Bad '配置默认值缺 netIfFilter' }
 if ($setPsBg -notmatch [regex]::Escape("'netIfFilter'")) { Bad '20-Settings.ps1 缺 netIfFilter 校验/载入' }

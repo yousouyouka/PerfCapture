@@ -1054,19 +1054,29 @@ foreach ($nk in 'nav.network', 'net.title', 'net.stateOn', 'net.stateOff', 'net.
     if ($n2 -lt 3) { Bad "i18n 缺 $nk（三语都要有，现仅 $n2 处）" }
 }
 
-# ---------- 5n-1b. 应用用量（2.2.25 · KNET 自测）契约 ----------
+# ---------- 5n-1b. 应用用量（2.2.25 → 2.2.26：默认开启 + 后台累计统一控制）契约 ----------
 $appEntryTxt = Get-Content (Join-Path $root 'src\PerfCapture.ps1') -Raw -Encoding UTF8
 if ($appEntryTxt -match '38-NetAppUsage\.ps1') { Ok '入口已登记 38-NetAppUsage.ps1' } else { Bad '入口未登记 38-NetAppUsage.ps1' }
 $setTxt2 = Get-Content (Join-Path $root 'src\app\20-Settings.ps1') -Raw -Encoding UTF8
-if ($setTxt2 -match "'netAppUsage'" -and $setTxt2 -match 'netAppUsage = \$false') { Ok '设置层有 netAppUsage 默认值与校验' } else { Bad '设置层缺 netAppUsage 默认值/校验' }
+if ($setTxt2 -match "'netAppUsage'" -and $setTxt2 -match 'netAppUsage = \$true') { Ok '设置层 netAppUsage 默认开启（2.2.26）' } else { Bad '设置层 netAppUsage 未默认开启' }
 $capTxt2 = Get-Content (Join-Path $root 'src\app\60-Capture.ps1') -Raw -Encoding UTF8
 if ($capTxt2 -match 'netAppUsage' -and $capTxt2 -match 'Suspend-NetAppUsageForCapture' -and $capTxt2 -match 'Resume-NetAppUsageAfterCapture') { Ok '采集互斥已接线（暂停/恢复）' } else { Bad '采集互斥未接线' }
 $mainTxt2 = Get-Content (Join-Path $root 'src\app\90-Main.ps1') -Raw -Encoding UTF8
 if ($mainTxt2 -match 'Flush-NetAppUsageOnExit') { Ok '退出时停会话并落盘' } else { Bad '退出未接 Flush-NetAppUsageOnExit' }
 $idxTxt2 = Get-Content (Join-Path $root 'ui\index.html') -Raw -Encoding UTF8
-if ($idxTxt2 -match 'chkNetAppUsage' -and $idxTxt2 -match 'netAppRange') { Ok '网络页有应用用量卡' } else { Bad '网络页缺应用用量卡' }
+if ($idxTxt2 -notmatch 'chkNetAppUsage' -and $idxTxt2 -match 'netAppRange') { Ok '应用用量无独立开关（2.2.26），随后台累计控制' } else { Bad '应用用量仍保留独立开关' }
+# 2.2.26：网卡卡片必须在合计区之前
+$iIfs = $idxTxt2.IndexOf('id="netIfs"'); $iTotal = $idxTxt2.IndexOf('class="net-total"')
+if ($iIfs -ge 0 -and $iTotal -ge 0 -and $iIfs -lt $iTotal) { Ok 'wifi/以太网卡片在上下行合计上方' } else { Bad '网卡卡片位置不在合计上方' }
 $jsTxt2 = Get-Content (Join-Path $root 'ui\js\bridge.js') -Raw -Encoding UTF8
 if ($jsTxt2 -match "case 'netAppUsage'") { Ok 'bridge 转发 netAppUsage' } else { Bad 'bridge 未转发 netAppUsage' }
+# 2.2.26：后台代理需管理员权限以跑 KNET ETW；应用用量随代理常驻并在退出前落盘
+$appModTxt = Get-Content (Join-Path $root 'src\app\38-NetAppUsage.ps1') -Raw -Encoding UTF8
+if ($appModTxt -match 'NetAppAgentMode' -and $appModTxt -match 'agentMode') { Ok '应用用量支持后台代理模式' } else { Bad '应用用量未支持后台代理模式' }
+$agentTxt2 = Get-Content (Join-Path $root 'src\agent\net-agent.ps1') -Raw -Encoding UTF8
+if ($agentTxt2 -match '38-NetAppUsage.ps1' -and $agentTxt2 -match 'Update-NetAppUsageTick' -and $agentTxt2 -match 'Stop-NetAppUsage -Flush') {
+    Ok '后台代理集成应用用量（tick 采样 + 退出落盘）'
+} else { Bad '后台代理未集成应用用量' }
 
 # ---------- 5n-2. 平台覆盖与数据源规则（v2.1.10） ----------
 # 规则先行：没有规则文档就不允许有对应实现（防止「先写功能、后补口径」）
@@ -1358,14 +1368,15 @@ if (-not (Test-Path (Join-Path $root 'tests\probe-net-agent-window.ps1'))) {
     Bad '缺无控制台窗口探针 tests\probe-net-agent-window.ps1'
 }
 $agentHostPs = Get-Content (Join-Path $root 'src\app\37-NetAgent.ps1') -Raw -Encoding UTF8
-foreach ($need in 'PerfCapture-NetAgent', 'RunLevel Limited', 'Enter-NetReadOnly', 'Exit-NetReadOnly', 'Update-NetWriterMode', 'Sync-NetBackground', 'Test-NetClaimAvailable', 'procAlive', 'NetAgentStaleSec', 'Get-NetAgentLauncher', 'PerfCaptureAgent.exe', 'taskStale') {
+foreach ($need in 'PerfCapture-NetAgent', 'RunLevel Highest', 'Enter-NetReadOnly', 'Exit-NetReadOnly', 'Update-NetWriterMode', 'Sync-NetBackground', 'Test-NetClaimAvailable', 'procAlive', 'NetAgentStaleSec', 'Get-NetAgentLauncher', 'PerfCaptureAgent.exe', 'taskStale') {
     if ($agentHostPs -notmatch [regex]::Escape($need)) { Bad "37-NetAgent.ps1 缺 $need" }
 }
 $bootstrapWin = Get-Content (Join-Path $root 'src\app\10-Bootstrap.ps1') -Raw -Encoding UTF8
 if ($bootstrapWin -notmatch [regex]::Escape('Join-Path $script:Root ''PerfCapture.exe''') -or $bootstrapWin -notmatch [regex]::Escape('-FilePath $launcher -Verb RunAs')) {
     Bad '10-Bootstrap.ps1 提权仍直接拉 PowerShell（会闪控制台）'
 }
-if ($agentHostPs -match 'RunLevel Highest') { Bad '后台累计代理不得使用最高权限（与自启任务混淆）' }
+# 2.2.26：用户授权把代理提升到 Highest，供 KNET ETW 按应用统计；自启任务仍是独立的 Run 项
+if ($agentHostPs -notmatch 'RunLevel Highest') { Bad '后台累计代理未提升到 Highest（应用用量 KNET ETW 需要管理员）' }
 if ($agentHostPs -match 'HKCU.*Run') { Bad '后台累计不得退回 Run 登录项（会闪窗且不隐藏）' }
 $setPsBg = Get-Content (Join-Path $root 'src\app\20-Settings.ps1') -Raw -Encoding UTF8
 if ($setPsBg -notmatch 'netBackground\s*=\s*\$false') { Bad '配置默认值缺 netBackground = $false' }

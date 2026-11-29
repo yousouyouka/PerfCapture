@@ -125,6 +125,13 @@ Hide-AgentConsole
 $store = Join-Path (Split-Path $PSScriptRoot -Parent) 'app\net-store.ps1'
 if (-not (Test-Path -LiteralPath $store)) { Write-AgentLog '缺少 net-store.ps1，退出'; exit 1 }
 . $store
+# 2.2.26：应用用量与历史用量一样在后台累计——复用宿主侧的 KNET ETW 消费器与存储层。
+# 38-NetAppUsage.ps1 无 UI 依赖，只需 $script:DataDir（上方已设）与 Write-AppLog（下方桥接）。
+$appUsageMod = Join-Path (Split-Path $PSScriptRoot -Parent) 'app\38-NetAppUsage.ps1'
+$script:NetAppAgentMode = $true
+$script:NetAppModuleOk = $false
+if (Test-Path -LiteralPath $appUsageMod) { . $appUsageMod; $script:NetAppModuleOk = $true }
+else { Write-AgentLog '缺少 38-NetAppUsage.ps1，应用用量在后台不可用' }
 # 未显式传值时，重试间隔统一走存储层常量（2.2.18 · P3）；0 仍是测试用的「不等待」
 if ($ClaimWaitSec -lt 0) { $ClaimWaitSec = $script:NetLeaseRetrySec }
 $script:NetTrafficDir = $trafficDir
@@ -285,6 +292,13 @@ try {
                 } catch { }
             }
             $script:LastTick = $now.ToString('o')
+            # 2.2.26：应用用量与历史用量同源同节拍——后台代理每 tick 取一次 KNET 增量，
+            # 30 秒落盘由 Update-NetAppUsageTick 自己控制；启停只受 netBackground（本代理存在即开启）控制。
+            if ($script:NetAppModuleOk) {
+                try { Update-NetAppUsageTick } catch {
+                    Write-AgentLog ('应用用量采样异常: ' + $_.Exception.Message)
+                }
+            }
             if ($script:AgentAcc.Count -gt 0 -and ($now - $lastFlush).TotalSeconds -ge $FlushSec) {
                 [void](Flush-AgentStats)
                 $lastFlush = Get-Date
@@ -310,6 +324,12 @@ try {
     }
 } finally {
     [void](Flush-AgentStats)
+    # 2.2.26：退出前把应用用量最后一秒的增量落盘，绝不丢尾部数据
+    if ($script:NetAppModuleOk) {
+        try { Stop-NetAppUsage -Flush } catch {
+            Write-AgentLog ('应用用量退出落盘异常: ' + $_.Exception.Message)
+        }
+    }
     $script:AgentState = 'stopped'
     if ($stopRequested) { Write-AgentLog '收到停止标志，落盘退出' }
     Set-AgentClaim 'none' 0 (Get-Date).ToString('o')

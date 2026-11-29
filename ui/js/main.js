@@ -145,7 +145,8 @@ function saveSettings() {
       netAlertMonthMB: parseInt($('#netAlertMonth').value, 10) || 0,
       netKeepDays: parseInt($('#netKeepDays').value, 10) || 400,
       netBackground: !!$('#chkNetBackground').checked,
-      netAppUsage: !!($('#chkNetAppUsage') && $('#chkNetAppUsage').checked),
+      /* 2.2.26：应用用量无独立开关，随 netBackground 统一启停；保留键下发 true 供老宿主兼容 */
+      netAppUsage: true,
       netTotalScope: ($('#netTotalScopeSel') && $('#netTotalScopeSel').value === 'all') ? 'all' : 'physical',
       netAlertIfMB: (window.PerfNetwork && window.PerfNetwork.alertIfValue)
         ? window.PerfNetwork.alertIfValue() : {},
@@ -171,7 +172,7 @@ function saveSettings() {
 ['#seconds', '#chkMin', '#chkSound'].forEach(sel => {
   $(sel).addEventListener('change', () => { if (sel === '#seconds') markPresetCustom(); saveSettings(); });
 });
-['#netAlertDay', '#netAlertMonth', '#netKeepDays', '#netTotalScopeSel', '#chkNetAppUsage'].forEach(sel => {
+['#netAlertDay', '#netAlertMonth', '#netKeepDays', '#netTotalScopeSel'].forEach(sel => {
   $(sel).addEventListener('change', () => saveSettings());
 });
 const netBgEl = $('#chkNetBackground');

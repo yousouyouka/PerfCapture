@@ -116,6 +116,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
   gap: 0.7rem;
+  margin-bottom: 0.8rem;   /* 2.2.26：移到合计上方后与合计区分隔 */
 }
 .nt-card {
   background: var(--card);
@@ -439,7 +440,6 @@
   padding: 0.7rem 0.9rem 0.9rem;
   display: flex; flex-direction: column; gap: 0.55rem;
 }
-.nt-app-switch { margin-left: auto; }
 .nt-app-tools { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
 .nt-app-total { margin-left: auto; font-size: 0.74rem; color: var(--text-strong); font-variant-numeric: tabular-nums; }
 .nt-app-list { display: flex; flex-direction: column; gap: 0.42rem; }

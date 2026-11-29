@@ -296,7 +296,9 @@
 
   function appStateText(m) {
     const st = m ? String(m.state || 'off') : 'off';
-    if (!m || m.enabled !== true) {
+    /* 2.2.26：应用用量默认开启、随后台累计控制；不再有「未开启」状态。
+       仅当宿主明确下发 enabled=false（老宿主）时才提示。 */
+    if (m && m.enabled === false) {
       return { kind: 'off', main: t('net.appOff', '应用用量未开启'), sub: t('net.appOffSub', '开启后按进程统计收发；数据只存在本机') };
     }
     if (st === 'notElevated') return { kind: 'warn', main: t('net.appNeedAdmin', '需要管理员权限'), sub: t('net.appNeedAdminSub', '请以管理员身份重新启动本程序') };
@@ -309,8 +311,7 @@
 
   function renderAppUsage(m) {
     lastAppUsage = m || null;
-    const chk = $('chkNetAppUsage');
-    if (chk && m && typeof m.enabled === 'boolean') chk.checked = m.enabled === true;
+    /* 2.2.26：开关已移除，应用用量随 netBackground 统一启停 */
 
     const list = $('netAppList');
     const empty = $('netAppEmpty');

@@ -22,8 +22,8 @@ function New-DefaultConfig {
         netKeepDays = 400
         # 后台累计（2.2.15）：默认关闭；开启后由登录计划任务继续累计，关掉程序也不中断
         netBackground = $false
-        # 应用用量（2.2.25）：默认关闭；开启后仅在网络页打开时跑 KNET 实时会话，采集期间暂停
-        netAppUsage = $false
+        # 应用用量（2.2.26）：默认开启，无独立开关；随 netBackground 由后台代理统一累计
+        netAppUsage = $true
         # 统计区间（2.2.15 · G）：默认滚动 30 天；custom 才存固定起止日期
         netRange = @{ mode = 'last30'; from = ''; to = '' }
         # 接口筛选（2.2.15 · H）：接口名，'' = 全部；找不到时回落全部但不清空配置
@@ -152,10 +152,10 @@ function Set-ConfigValue {
             if (Get-Command Set-NetBackground -ErrorAction SilentlyContinue) { Set-NetBackground $Value }
         }
         'netAppUsage' {
-            # 应用用量开关（2.2.25）：只接受布尔；真正起停由 38-NetAppUsage 按页面/采集/提权条件决定
+            # 2.2.26：无独立开关——应用用量随 netBackground 由后台代理统一启停。
+            # 保留键只为老配置兼容：只落配置值，不再触发宿主侧独立 ETW 会话。
             if ($Value -isnot [bool]) { return }
             $script:Cfg.netAppUsage = $Value
-            if (Get-Command Set-NetAppUsageEnabled -ErrorAction SilentlyContinue) { Set-NetAppUsageEnabled $Value }
         }
         'netRange' {
             # 统计区间（2.2.15 · G）：mode 五选一；custom 校验失败整块回退 last30 并记 WARN

@@ -8,15 +8,15 @@
 <link rel="stylesheet" href="css/layout.css">
 <link rel="stylesheet" href="css/components.css">
 <link rel="stylesheet" href="css/terminal.css">
-<link rel="stylesheet" href="css/report.css?v=2.2.25">
+<link rel="stylesheet" href="css/report.css?v=2.2.26">
 <link rel="stylesheet" href="css/popup.css">
 <link rel="stylesheet" href="css/updates.css">
 <link rel="stylesheet" href="css/survey.css">
 <!-- 2.1.8：扩展中心相关资源带版本查询，绕开 WebView2 持久 UDF 的旧缓存；后续改这些文件需同步递增查询串。 -->
-<link rel="stylesheet" href="css/extensions.css?v=2.2.25">
-<link rel="stylesheet" href="css/reports.css?v=2.2.25">
+<link rel="stylesheet" href="css/extensions.css?v=2.2.26">
+<link rel="stylesheet" href="css/reports.css?v=2.2.26">
 <link rel="stylesheet" href="css/realtime.css">
-<link rel="stylesheet" href="css/network.css?v=2.2.25">
+<link rel="stylesheet" href="css/network.css?v=2.2.26">
 </head>
 <body>
 <div class="app" id="app">
@@ -92,7 +92,7 @@
           </svg>
           <span class="nav-label" data-i18n="nav.settings">设置</span>
         </button>
-        <div class="sidebar-version" id="sidebarVersion">v2.2.25</div>
+        <div class="sidebar-version" id="sidebarVersion">v2.2.26</div>
       </div>
     </nav>
   </aside>
@@ -336,7 +336,7 @@
           <div class="setting-block">
             <div class="setting-label">
               <strong>PerfCapture</strong>
-              <small>v2.2.25 · 不修改游戏、不装驱动</small>
+              <small>v2.2.26 · 不修改游戏、不装驱动</small>
             </div>
           </div>
 
@@ -560,6 +560,9 @@
           </div>
         </header>
 
+        <!-- 2.2.26：wifi / 以太网实时网卡卡片移到合计上方，先看每块网卡再看合计 -->
+        <div class="net-ifs" id="netIfs"></div>
+
         <div class="net-total">
           <div class="net-total-cell is-recv">
             <span class="nt-label"><span data-i18n="net.totalRecv">下行合计</span><em class="nt-src" data-i18n-title="net.srcIf" title="数据来自网卡计数器">网卡</em></span>
@@ -639,8 +642,7 @@
           <div class="nt-hist-head">
             <h2 data-i18n="net.appTitle">应用用量</h2>
             <em class="nt-src" data-i18n-title="net.appSrcTip" title="本程序订阅内核网络事件自己统计，不读取系统设置里的数据">本程序</em>
-            <span class="nt-hint" data-i18n="net.appHint">只在网络页打开时统计 · 采集期间暂停</span>
-            <label class="check nt-app-switch"><input id="chkNetAppUsage" type="checkbox"><span data-i18n="net.appToggle">开启</span></label>
+            <span class="nt-hint" data-i18n="net.appHint">随后台累计常驻 · 关闭软件后仍按应用统计</span>
           </div>
           <div class="nt-app-tools">
             <div class="nt-seg" id="netAppRange" role="group" data-i18n-title="net.appRangeTip" title="切换统计区间">
@@ -657,8 +659,6 @@
           </div>
           <div class="nt-app-state" id="netAppState" role="status" aria-live="polite"></div>
         </section>
-
-        <div class="net-ifs" id="netIfs"></div>
 
         <section class="net-conn">
           <div class="nt-conn-head">
@@ -952,24 +952,24 @@
 
 <script src="js/util.js"></script>
 <!-- 与 css/extensions.css 同一缓存版本；宿主 Navigate 也带同一查询串。 -->
-<script src="js/i18n.js?v=2.2.25"></script>
+<script src="js/i18n.js?v=2.2.26"></script>
 <script src="js/capture-options.js"></script>
-<script src="js/bridge.js?v=2.2.25"></script>
+<script src="js/bridge.js?v=2.2.26"></script>
 <script src="js/theme.js"></script>
 <script src="js/popup.js"></script>
 <script src="js/capture-help.js"></script>
 <script src="js/terminal.js"></script>
 <script src="js/ui-state.js"></script>
-<script src="js/report.js?v=2.2.25"></script>
+<script src="js/report.js?v=2.2.26"></script>
 <script src="js/updates-data.js"></script>
 <script src="js/updates.js"></script>
 <script src="js/survey-data.js"></script>
 <script src="js/survey.js"></script>
-<script src="js/extensions-data.js?v=2.2.25"></script>
-<script src="js/extensions.js?v=2.2.25"></script>
-<script src="js/realtime.js?v=2.2.25"></script>
-<script src="js/network.js?v=2.2.25"></script>
-<script src="js/reports.js?v=2.2.25"></script>
+<script src="js/extensions-data.js?v=2.2.26"></script>
+<script src="js/extensions.js?v=2.2.26"></script>
+<script src="js/realtime.js?v=2.2.26"></script>
+<script src="js/network.js?v=2.2.26"></script>
+<script src="js/reports.js?v=2.2.26"></script>
 <script src="js/update.js"></script>
 <script src="js/collapse.js"></script>
 <script src="js/split.js"></script>

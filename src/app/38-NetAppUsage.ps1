@@ -25,6 +25,8 @@ $script:NetAppLastTick = $null
 $script:NetAppPausedByCapture = $false
 $script:NetAppLost = 0
 $script:NetAppKeepDays = 90
+# 2.2.26：后台代理模式——不看页面是否打开，随代理常驻；应用用量默认开启
+$script:NetAppAgentMode = $false
 
 $script:NetAppEtwSource = @'
 using System;
@@ -564,8 +566,12 @@ function Initialize-NetAppUsage {
     try {
         if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     } catch { }
+    # 2.2.26：默认开启；老配置缺键或代理模式都按开启处理（应用用量受 netBackground 统一控制）
+    $script:NetAppEnabled = $true
     try {
-        $script:NetAppEnabled = [bool]$script:Cfg.netAppUsage
+        if (-not $script:NetAppAgentMode -and $null -ne $script:Cfg.netAppUsage) {
+            $script:NetAppEnabled = [bool]$script:Cfg.netAppUsage
+        }
     } catch { }
     [void](Import-NetAppUsageFile)
 }
@@ -837,29 +843,48 @@ function Set-NetAppUsageEnabled([bool]$On) {
 
 # 1 秒一次（由 Invoke-NetTick 节流调用）
 function Update-NetAppUsageTick {
+    # 2.2.26：应用用量默认开启 + 关软件后继续累计——宿主与后台代理共用本函数。
+    # 代理模式（$script:NetAppAgentMode=true）不看页面是否打开，恒以「后台常驻」口径运行。
     if (-not $script:NetAppLoaded) { Initialize-NetAppUsage }
     $now = Get-Date
     if ($script:NetAppLastTick -and ($now - $script:NetAppLastTick).TotalMilliseconds -lt 900) { return }
     $script:NetAppLastTick = $now
 
+    $agentMode = [bool]$script:NetAppAgentMode
     $pageOpen = $false
     try { $pageOpen = $script:NetConsumers.ContainsKey('page') } catch { }
 
-    if (-not $script:NetAppEnabled) {
+    if (-not $script:NetAppEnabled -and -not $agentMode) {
         if ($script:NetAppConsumer) { Stop-NetAppUsage -Flush }
         $script:NetAppState = 'off'
         if ($pageOpen) { Send-NetAppUsage }
         return
     }
-    if ($script:NetAppPausedByCapture) {
+    if ($script:NetAppPausedByCapture -and -not $agentMode) {
         if ($script:NetAppConsumer) { Stop-NetAppUsage -Flush }
         $script:NetAppState = 'paused'
         if ($pageOpen) { Send-NetAppUsage }
         return
     }
-    if (-not $pageOpen) {
+    if (-not $pageOpen -and -not $agentMode) {
         if ($script:NetAppConsumer) { Stop-NetAppUsage -Flush }
         if ($script:NetAppState -eq 'running' -or $script:NetAppState -eq 'starting') { $script:NetAppState = 'idle' }
+        return
+    }
+    # 2.2.26：后台代理在跑时，ETW 会话归代理独占（会话名含 PID，两边同时开虽不撞名但会双计）。
+    # 此时宿主只读代理落盘的 app-usage.json 并推送给页面，不再自行启动消费器。
+    $agentActive = $false
+    if (-not $agentMode) {
+        try {
+            $st = Get-NetAgentStatus
+            $agentActive = ([bool]$st.running -and [int]$st.ageSec -ge 0 -and [int]$st.ageSec -le 180)
+        } catch { }
+    }
+    if ($agentActive) {
+        if ($script:NetAppConsumer) { Stop-NetAppUsage -Flush }
+        $script:NetAppState = 'running'   # 数据由代理采，界面显示正常
+        [void](Import-NetAppUsageFile)
+        if ($pageOpen) { Send-NetAppUsage }
         return
     }
     if (-not $script:NetAppConsumer) { Start-NetAppUsage }
@@ -873,7 +898,7 @@ function Update-NetAppUsageTick {
         if ($script:NetAppDirty -and (-not $script:NetAppLastSave -or ($now - $script:NetAppLastSave).TotalSeconds -ge 30)) {
             [void](Save-NetAppUsageFile)
         }
-        if ($pageOpen) { Send-NetAppUsage }
+        if ($pageOpen -and -not $agentMode) { Send-NetAppUsage }
     }
 }
 

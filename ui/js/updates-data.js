@@ -19,6 +19,15 @@ window.PerfUpdateAreas = ['capture', 'realtime', 'network', 'other'];
 
 window.PerfUpdates = [
   {
+    date: '2026-11-29', version: '2.2.26',
+    title: '网络板块调整',
+    items: [
+      ['ux', '应用用量不再需要单独开启，默认工作；它与历史用量一样受「后台累计」控制，关闭软件后继续统计。', 'network'],
+      ['ui', '把 Wi-Fi 和以太网网卡卡片移到上下行合计的上方，先看每块网卡再看总量。', 'network'],
+      ['compat', '后台累计代理改为管理员权限运行，以支持按应用统计所需的系统事件读取。', 'network']
+    ]
+  },
+  {
     date: '2026-11-28', version: '2.2.25',
     title: '应用用量：自己测的进程流量',
     items: [

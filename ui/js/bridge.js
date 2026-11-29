@@ -50,9 +50,7 @@ function handleMessage(msg) {
       if (keepEl) keepEl.value = (Number.isFinite(kd) && kd >= 30 && kd <= 3650) ? kd : 400;
       const bgEl = document.getElementById('chkNetBackground');
       if (bgEl) bgEl.checked = s.netBackground === true;
-      /* 2.2.25：应用用量开关（宿主配置为准；后续 netAppUsage 推送还会再校正） */
-      const appUseEl = document.getElementById('chkNetAppUsage');
-      if (appUseEl) appUseEl.checked = s.netAppUsage === true;
+      /* 2.2.26：应用用量无独立开关，统一受 netBackground 控制；此处不再读写开关状态 */
       /* 2.2.15 · G：统计区间以宿主配置为准（netTotals.range 会再校正一次） */
       if (window.PerfNetwork && window.PerfNetwork.setRange) window.PerfNetwork.setRange(s.netRange || { mode: 'last30', from: '', to: '' });
       /* 2.2.15 · H：接口筛选（实际生效值由 netTotals.ifFilter 校正） */

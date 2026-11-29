@@ -1,7 +1,7 @@
 ﻿# 后台累计：计划任务、单写者租约、只读模式（2.2.15 · 批次 F2）
 #
 # 设计（规划书 §8.3）：
-#   - 登录触发的用户级计划任务（RunLevel Limited，不需要管理员），经 PerfCaptureAgent.exe
+#   - 登录触发的用户级计划任务（2.2.26 起 RunLevel Highest：应用用量 KNET ETW 需管理员），经 PerfCaptureAgent.exe
 #     无控制台地跑 src\agent\net-agent.ps1；找不到 helper 时退回 powershell.exe（旧包兼容）；
 #   - 同一时刻只允许一个写者：traffic\collector.json 租约 + traffic\agent.json 心跳；
 #   - 宿主开启后台后转「只读」：不累加、不落盘，每 10 秒重载 days.json 并推送 netTotals；
@@ -151,9 +151,11 @@ function Test-NetAgentTaskCurrent {
             $sameExe = $actualExe.ToLowerInvariant().EndsWith('powershell.exe')
         }
         $sameArg = ([string]$a.Arguments).IndexOf('net-agent.ps1', [StringComparison]::OrdinalIgnoreCase) -ge 0
-        $limited = $false
-        try { $limited = ([string]$t.Principal.RunLevel -eq 'Limited') } catch { }
-        return ($sameExe -and $sameArg -and $limited)
+        # 2.2.26：应用用量 KNET ETW 需管理员，任务权限从 Limited 升到 Highest；
+        # 旧的 Limited 任务必须被识别为「过期」并重建，否则应用用量在后台无法启动。
+        $highest = $false
+        try { $highest = ([string]$t.Principal.RunLevel -eq 'Highest') } catch { }
+        return ($sameExe -and $sameArg -and $highest)
     } catch { return $false }
 }
 
@@ -164,7 +166,8 @@ function Register-NetAgentTask {
     $userId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $action = New-ScheduledTaskAction -Execute (Get-NetAgentExe) -Argument (Get-NetAgentTaskArgs)
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $userId
-    $principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Limited
+    # 2.2.26：KNET ETW 按进程统计需要管理员权限；代理提升为 Highest，一个进程同时管历史用量与应用用量
+    $principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Highest
     try {
         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
             -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -Hidden `
@@ -176,7 +179,7 @@ function Register-NetAgentTask {
     }
     Register-ScheduledTask -TaskName $script:NetAgentTaskName -Action $action -Trigger $trigger `
         -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
-    Write-AppLog ('后台累计任务已注册（登录触发 · 用户权限）: ' + $agent)
+    Write-AppLog ('后台累计任务已注册（登录触发 · 管理员权限，供 KNET ETW 应用用量使用）: ' + $agent)
 }
 
 function Unregister-NetAgentTask {
@@ -319,7 +322,11 @@ function Set-NetBackground([bool]$Enabled) {
         [void](Set-NetClaim 'app' $PID (Get-Date).ToString('o'))
         $script:NetDayAcc = @{}
         $script:NetLastTotals = @{}
-        Write-AppLog '后台累计已关闭（任务已注销，恢复本程序写入）'
+        # 2.2.26：应用用量随后台累计一起停，通知页面清除「运行中」状态
+        if (Get-Command Send-NetAppUsage -ErrorAction SilentlyContinue) {
+            try { $script:NetAppState = 'off'; Send-NetAppUsage } catch { }
+        }
+        Write-AppLog '后台累计已关闭（任务已注销，历史用量与应用用量均恢复本程序写入）'
         return
     }
     try {
@@ -331,7 +338,11 @@ function Set-NetBackground([bool]$Enabled) {
         Start-NetAgent
         if (-not (Wait-NetAgentHeartbeat 5)) { throw '后台代理 5 秒内没有心跳' }
         Enter-NetReadOnly
-        Write-AppLog '后台累计已开启（登录任务 · 用户权限 · 每 5 秒采样）'
+        # 2.2.26：应用用量随后台累计一起在代理里跑（代理已提权，KNET ETW 可用）
+        if (Get-Command Send-NetAppUsage -ErrorAction SilentlyContinue) {
+            try { Send-NetAppUsage } catch { }
+        }
+        Write-AppLog '后台累计已开启（登录任务 · 管理员权限 · 历史用量与应用用量每 5 秒采样）'
     } catch {
         Write-AppLog ('后台累计开启失败，已回滚: ' + $_.Exception.Message) 'WARN'
         try { Stop-NetAgent } catch { }

@@ -86,11 +86,11 @@ Assert ($r2.visible -eq $true) '点击后网络页显示'
 $netStartSent = ($script:UiMsgs | Where-Object { $_ -match 'netStart' }).Count -gt 0
 Assert $netStartSent '进页面已自动发送 netStart 命令'
 
-# 2.2.22：设置区默认折叠；下面要量阈值控件尺寸，先点开，测完再收起
-$null = Exec "(function(){var b=document.getElementById('netSettingsToggle'); if(b)b.click(); return true;})()"
+# 2.2.27：设置区默认折叠（.card[data-collapse]）；下面要量阈值控件尺寸，先点右侧箭头按钮展开
+$null = Exec "(function(){var b=document.querySelector('#netAlertBody').closest('.card').querySelector('.card-toggle'); if(b)b.click(); return true;})()"
 Pump 250
-$settingsOpen = Exec "(function(){return JSON.stringify({open:!document.getElementById('netAlertBody').hidden});})()"
-Assert ($settingsOpen.open -eq $true) '点「展开设置」后阈值控件可见'
+$settingsOpen = Exec "(function(){var c=document.getElementById('netAlertBody').closest('.card'); return JSON.stringify({open:!c.classList.contains('is-collapsed')});})()"
+Assert ($settingsOpen.open -eq $true) '点右侧箭头按钮后阈值控件可见'
 
 # ---- 2. 注入两帧样本并回读渲染 ----
 $inject = @'
@@ -308,7 +308,7 @@ $r8 = Exec @"
   PerfNetwork.applyConnFilters('','','');
   var q5 = document.querySelectorAll('#netConnBody tr').length;
   var d = document.getElementById('netCaliber');
-  d.open = true;
+  d.classList.remove('is-collapsed');   /* 2.2.27：从 <details> 改为 .card 折叠 */
   var rows = d.querySelectorAll('tbody tr').length;
   var badges = d.querySelectorAll('.nt-src').length;
   var totalBadges = document.querySelectorAll('.net-total-cell .nt-src').length;

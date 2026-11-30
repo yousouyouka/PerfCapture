@@ -32,12 +32,13 @@
 .topbar-actions { display: flex; gap: 0.5rem; flex: 0 0 auto; }
 
 /* ── 卡片 ── */
-/* 盒模型：左上/右下为斜角，左下/右上为尖角；底部一道硬边阴影，保持半透明 */
+/* 盒模型规范（2.2.27 起全板块统一）：左上/右下圆角、左下/右上尖角，
+   底部一道硬边阴影。值与变量定义在 tokens.css，这里只引用。 */
 .card {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 14px 0 14px 0;
-  box-shadow: var(--shadow), 0 3px 0 -1px var(--line-strong);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-edge);
   padding: 0.85rem 1rem;
   min-width: 0;
 }

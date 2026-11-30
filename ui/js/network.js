@@ -1096,19 +1096,8 @@
     renderIfFilter();
   }
 
-  /* 2.2.22：网络设置默认折叠；所有阈值与开关控件仍在，只是收起，避免首屏信息过载 */
-  const settingsToggle = $('netSettingsToggle');
-  const settingsBody = $('netAlertBody');
-  if (settingsToggle && settingsBody) {
-    const setSettingsOpen = (open) => {
-      settingsBody.hidden = !open;
-      settingsToggle.setAttribute('aria-expanded', String(open));
-      settingsToggle.setAttribute('data-i18n', open ? 'net.settingsHide' : 'net.settingsToggle');
-      settingsToggle.textContent = t(open ? 'net.settingsHide' : 'net.settingsToggle', open ? '收起设置' : '展开设置');
-    };
-    settingsToggle.addEventListener('click', () => setSettingsOpen(settingsBody.hidden));
-    setSettingsOpen(false);
-  }
+  /* 2.2.27：网络设置折叠改由 collapse.js 统一驱动（.card[data-collapse="netSettings"]），
+     默认收起由 DOM 的 aria-expanded="false" 与 localStorage 记忆共同决定。 */
 
   window.PerfNetwork = {
     handle: handle, refresh: refresh, state: state, applyConnFilters: applyConnFilters,

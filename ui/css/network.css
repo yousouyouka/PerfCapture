@@ -42,8 +42,8 @@
 .net-total-cell {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-edge);
   padding: 0.7rem 0.9rem;
 }
 /* 2.2.2：今日必须在本月左侧且同一排。
@@ -121,8 +121,8 @@
 .nt-card {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-edge);
   padding: 0.65rem 0.8rem;
   display: flex; flex-direction: column; gap: 0.45rem;
   transition: border-color 0.15s, box-shadow 0.15s;
@@ -188,8 +188,8 @@
 .net-conn {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-edge);
   padding: 0.7rem 0.9rem 0.8rem;
   display: flex; flex-direction: column; gap: 0.5rem;
 }
@@ -257,41 +257,17 @@
   letter-spacing: 0.02em; white-space: nowrap;
 }
 
-/* 2.2.22：网络设置默认折叠，控件全部保留，点标题旁按钮展开 */
-.net-alert-body[hidden] { display: none; }
-.nt-card-toggle {
-  flex: 0 0 auto; margin-left: auto;
-  border: 1px solid var(--line); border-radius: 8px;
-  background: var(--tile); color: var(--muted);
-  font-family: inherit; font-size: 0.66rem;
-  padding: 0.25rem 0.6rem; cursor: pointer;
-}
-.nt-card-toggle:hover { border-color: var(--accent); color: var(--text); }
+/* 2.2.27：网络设置折叠改由 .card + .card-toggle + collapse.js 统一驱动，
+   下方只保留内容布局；旧的文字按钮（nt-card-toggle）已废弃。 */
+.net-alert-body { display: flex; flex-direction: column; gap: 0.55rem; }
 
-/* 口径说明：可展开的四层表（§1.9） */
-.net-caliber {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: var(--shadow);
-  padding: 0 0.9rem;
-  font-size: 0.66rem; color: var(--muted);
-}
-.net-caliber > summary {
-  list-style: none; cursor: pointer;
-  display: flex; align-items: center; gap: 0.5rem;
-  padding: 0.65rem 0; font-size: 0.72rem; color: var(--text);
-}
-.net-caliber > summary::-webkit-details-marker { display: none; }
-.net-caliber > summary::before {
-  content: ''; width: 0.4rem; height: 0.4rem; flex: none;
-  border-right: 1.5px solid var(--faint); border-bottom: 1.5px solid var(--faint);
-  transform: rotate(-45deg); transition: transform 0.15s;
-}
-.net-caliber[open] > summary::before { transform: rotate(45deg); }
-.net-caliber[open] > summary { border-bottom: 1px solid var(--line); }
+/* 口径说明：四层表（§1.9）· 2.2.27 起与性能采集同款 .card 折叠 */
+.net-caliber { font-size: 0.66rem; color: var(--muted); }
+.net-caliber .nt-src { margin-left: auto; margin-right: 0.4rem; }
+.net-caliber-inner > .nt-caliber-lead,
+.net-caliber-inner > .nt-cal-table { margin-top: 0.35rem; }
 .nt-caliber-lead {
-  margin: 0.55rem 0 0.35rem;
+  margin: 0.25rem 0 0.35rem;
   font-size: 0.66rem; color: var(--faint); line-height: 1.6;
 }
 .nt-cal-table { width: 100%; border-collapse: separate; border-spacing: 0; margin-bottom: 0.7rem; }
@@ -311,8 +287,8 @@
 .net-alertcard {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-edge);
   padding: 0.7rem 0.9rem 0.8rem;
   display: flex; flex-direction: column; gap: 0.55rem;
 }
@@ -346,8 +322,8 @@
 .net-hist {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-edge);
   padding: 0.7rem 0.9rem 0.9rem;
   display: flex; flex-direction: column; gap: 0.6rem;
 }
@@ -435,8 +411,8 @@
 .net-app {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-edge);
   padding: 0.7rem 0.9rem 0.9rem;
   display: flex; flex-direction: column; gap: 0.55rem;
 }

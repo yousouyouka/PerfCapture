@@ -44,6 +44,10 @@
   --shadow-warn-btn: 0 3px 10px rgba(168, 111, 20, 0.26);
   --modal-overlay: rgba(18, 16, 26, 0.42);
   --shadow-modal: 0 18px 48px rgba(18, 16, 26, 0.28);
+  /* 2.2.27 统一盒模型：左上/右下圆角、左下/右上尖角；底部一道硬边阴影。
+     所有板块级大容器必须共用这两个变量，深/浅主题取值相同。 */
+  --card-radius: 14px 0 14px 0;
+  --card-edge: var(--shadow), 0 3px 0 -1px var(--line-strong);
   color-scheme: light;
 }
 

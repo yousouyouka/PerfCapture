@@ -19,6 +19,15 @@ window.PerfUpdateAreas = ['capture', 'realtime', 'network', 'other'];
 
 window.PerfUpdates = [
   {
+    date: '2026-11-30', version: '2.2.27',
+    title: '界面样式统一',
+    items: [
+      ['ui', '统一所有板块的卡片圆角：左上右下圆角、左下右上尖角，与性能采集和设置板块一致。', 'other'],
+      ['ux', '实时监控与网络的设置区改为点右侧箭头展开；监控设置、浮窗设置、网络设置、数据口径说明默认收起，展开动画更顺滑；热键设置区左对齐。', 'realtime'],
+      ['fix', '后台累计改为默认开启，关闭软件后继续统计；更新公告正文提高对比度。', 'network']
+    ]
+  },
+  {
     date: '2026-11-29', version: '2.2.26',
     title: '网络板块调整',
     items: [

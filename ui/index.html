@@ -8,15 +8,15 @@
 <link rel="stylesheet" href="css/layout.css">
 <link rel="stylesheet" href="css/components.css">
 <link rel="stylesheet" href="css/terminal.css">
-<link rel="stylesheet" href="css/report.css?v=2.2.26">
+<link rel="stylesheet" href="css/report.css?v=2.2.27">
 <link rel="stylesheet" href="css/popup.css">
 <link rel="stylesheet" href="css/updates.css">
 <link rel="stylesheet" href="css/survey.css">
 <!-- 2.1.8：扩展中心相关资源带版本查询，绕开 WebView2 持久 UDF 的旧缓存；后续改这些文件需同步递增查询串。 -->
-<link rel="stylesheet" href="css/extensions.css?v=2.2.26">
-<link rel="stylesheet" href="css/reports.css?v=2.2.26">
+<link rel="stylesheet" href="css/extensions.css?v=2.2.27">
+<link rel="stylesheet" href="css/reports.css?v=2.2.27">
 <link rel="stylesheet" href="css/realtime.css">
-<link rel="stylesheet" href="css/network.css?v=2.2.26">
+<link rel="stylesheet" href="css/network.css?v=2.2.27">
 </head>
 <body>
 <div class="app" id="app">
@@ -92,7 +92,7 @@
           </svg>
           <span class="nav-label" data-i18n="nav.settings">设置</span>
         </button>
-        <div class="sidebar-version" id="sidebarVersion">v2.2.26</div>
+        <div class="sidebar-version" id="sidebarVersion">v2.2.27</div>
       </div>
     </nav>
   </aside>
@@ -336,7 +336,7 @@
           <div class="setting-block">
             <div class="setting-label">
               <strong>PerfCapture</strong>
-              <small>v2.2.26 · 不修改游戏、不装驱动</small>
+              <small>v2.2.27 · 不修改游戏、不装驱动</small>
             </div>
           </div>
 
@@ -414,13 +414,16 @@
           </div>
         </header>
 
-        <!-- 顶部板块：监控设置在前，浮窗设置在后（都可收起，状态存 localStorage） -->
-        <section class="rt-board" id="boardMonitor">
-          <button type="button" class="rt-board-head" data-board="boardMonitor" aria-expanded="true">
+        <!-- 顶部板块：2.2.27 起与性能采集「采集设置」同款——右侧箭头按钮折叠，
+             grid 高度动画，状态由 collapse.js 统一存 localStorage。 -->
+        <section class="card rt-board" id="boardMonitor" data-collapse="rtMonitor">
+          <h2 class="card-title">
             <span data-i18n="realtime.board.monitor">监控设置</span>
-            <span class="rt-board-caret" aria-hidden="true">▾</span>
-          </button>
-          <div class="rt-board-body">
+            <button class="card-toggle" type="button" aria-expanded="false" data-i18n-title="card.toggle" title="折叠 / 展开">
+              <svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1l5 5 5-5"/></svg>
+            </button>
+          </h2>
+          <div class="card-body"><div class="card-body-inner rt-board-body">
             <div class="rt-set-row">
               <span class="rt-set-label" data-i18n="realtime.set.sample">采样</span>
               <button type="button" class="btn btn-ghost" id="rtToggle" data-i18n="realtime.pause">暂停</button>
@@ -441,15 +444,17 @@
               <button type="button" class="rt-refresh" id="btnTargetRefresh" data-i18n-title="realtime.target.refresh" title="刷新进程列表">↻</button>
               <span class="rt-set-hint" id="rtFpsTarget">—</span>
             </div>
-          </div>
+          </div></div>
         </section>
 
-        <section class="rt-board" id="boardOverlay">
-          <button type="button" class="rt-board-head" data-board="boardOverlay" aria-expanded="false">
+        <section class="card rt-board" id="boardOverlay" data-collapse="rtOverlay">
+          <h2 class="card-title">
             <span data-i18n="realtime.board.overlay">浮窗设置</span>
-            <span class="rt-board-caret" aria-hidden="true">▾</span>
-          </button>
-          <div class="rt-board-body" hidden>
+            <button class="card-toggle" type="button" aria-expanded="false" data-i18n-title="card.toggle" title="折叠 / 展开">
+              <svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1l5 5 5-5"/></svg>
+            </button>
+          </h2>
+          <div class="card-body"><div class="card-body-inner rt-board-body">
             <div class="rt-set-row">
               <span class="rt-set-label" data-i18n="realtime.set.anchor">浮窗位置</span>
               <span class="rt-stepper">
@@ -520,7 +525,7 @@
             <div class="rt-board-foot">
               <button type="button" class="btn btn-primary" id="btnOverlay" data-i18n="realtime.overlayOn">开启浮窗</button>
             </div>
-          </div>
+          </div></div>
         </section>
 
 
@@ -560,7 +565,7 @@
           </div>
         </header>
 
-        <!-- 2.2.26：wifi / 以太网实时网卡卡片移到合计上方，先看每块网卡再看合计 -->
+        <!-- 2.2.27：wifi / 以太网实时网卡卡片移到合计上方，先看每块网卡再看合计 -->
         <div class="net-ifs" id="netIfs"></div>
 
         <div class="net-total">
@@ -705,12 +710,15 @@
           <div class="nt-empty-sub" data-i18n="net.emptySub">接入网络后这里会显示每块网卡的实时速率</div>
         </div>
 
-        <section class="net-alertcard">
-          <div class="nt-conn-head">
-            <h2 data-i18n="settings.netAlert">网络设置</h2>
-            <button type="button" class="nt-card-toggle" id="netSettingsToggle" aria-expanded="false" aria-controls="netAlertBody" data-i18n="net.settingsToggle">展开设置</button>
-          </div>
-          <div class="net-alert-body" id="netAlertBody" hidden>
+        <!-- 2.2.27：与性能采集「采集设置」同款折叠——右侧箭头按钮 + grid 动画，collapse.js 统一驱动 -->
+        <section class="card net-alertcard" data-collapse="netSettings">
+          <h2 class="card-title">
+            <span data-i18n="settings.netAlert">网络设置</span>
+            <button class="card-toggle" type="button" aria-expanded="false" data-i18n-title="card.toggle" title="折叠 / 展开">
+              <svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1l5 5 5-5"/></svg>
+            </button>
+          </h2>
+          <div class="card-body"><div class="card-body-inner net-alert-body" id="netAlertBody">
           <div class="setting-label"><small data-i18n="net.alertHint">达到阈值时托盘气泡与任务栏提醒一次；0 = 关闭</small></div>
           <div class="nt-alert-fields">
             <label class="nt-field">
@@ -736,10 +744,10 @@
           </div>
           <div class="setting-label"><small data-i18n="settings.netDnsHint">反向 DNS 默认关闭；开启后会对连接的远程地址做有限次的域名反查，只在本机使用</small></div>
           <div class="setting-label nt-bg-row">
-            <label class="check"><input id="chkNetBackground" type="checkbox"><span data-i18n="net.bgToggle">后台累计（关闭本程序也继续统计）</span></label>
+            <label class="check"><input id="chkNetBackground" type="checkbox" checked><span data-i18n="net.bgToggle">后台累计（关闭本程序也继续统计）</span></label>
             <small id="netAgentState" class="nt-agent-state" data-i18n="net.bgOff">后台累计未开启 · 关闭程序后不统计</small>
           </div>
-          <div class="setting-label"><small data-i18n="net.bgHint">开启后由登录计划任务继续累计，不需要管理员；只统计 Windows 运行且已登录的时间，重启后计数器归零但历史不受影响；流量告警仍依赖本程序运行。</small></div>
+          <div class="setting-label"><small data-i18n="net.bgHint">开启后即使关掉本程序也会继续统计；只在电脑开机且已登录时记录。流量提醒仍需本程序运行。</small></div>
           <div class="nt-if-block">
             <div class="nt-if-head">
               <span data-i18n="net.alertIfTitle">按接口每日阈值</span>
@@ -752,15 +760,19 @@
             <span class="nt-export-note" id="netAlertResetNote" role="status" aria-live="polite"></span>
           </div>
           <div class="setting-label"><small data-i18n="net.alertResetHint">只用于让提醒重新判断：清除后，今日 / 本月与按接口的阈值会重新计一次；不改阈值，也不删除任何流量数据。</small></div>
-          </div>
+          </div></div>
         </section>
 
-        <!-- 2.2.7 · §1.9 四层口径表：默认折叠，点开看每层来源；每个数字旁的 L1/L3 角标指回这里 -->
-        <details class="net-caliber" id="netCaliber">
-          <summary>
+        <!-- 2.2.7 · §1.9 四层口径表：2.2.27 起与性能采集同款折叠（右侧箭头按钮 + grid 动画） -->
+        <section class="card net-caliber" id="netCaliber" data-collapse="netCaliber">
+          <h2 class="card-title">
             <span data-i18n="net.calTitle">数据口径说明</span>
             <em class="nt-src">L1–L4</em>
-          </summary>
+            <button class="card-toggle" type="button" aria-expanded="false" data-i18n-title="card.toggle" title="折叠 / 展开">
+              <svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1l5 5 5-5"/></svg>
+            </button>
+          </h2>
+          <div class="card-body"><div class="card-body-inner net-caliber-inner">
           <p class="nt-caliber-lead" data-i18n="net.caliber">口径：实时速率为接口总量（网卡计数器差分），今日 / 本月与历史图表为物理接口的按日累计，连接视图是当前快照不计字节——这些都不是按进程的统计；按进程的用量在报告里（需开启「进程网络用量」采集项）。VPN 激活时物理与虚拟网卡各计一层流量，属正常现象。</p>
           <table class="nt-cal-table">
             <thead><tr>
@@ -791,7 +803,8 @@
               </tr>
             </tbody>
           </table>
-        </details>
+          </div></div>
+        </section>
 
         <!-- 2.2.14 批次 A · L4 引导：pktmon 是 Windows 内置组件，只给命令，不抓包、不入库 -->
         <details class="net-pktmon" id="netPktmon">
@@ -952,24 +965,24 @@
 
 <script src="js/util.js"></script>
 <!-- 与 css/extensions.css 同一缓存版本；宿主 Navigate 也带同一查询串。 -->
-<script src="js/i18n.js?v=2.2.26"></script>
+<script src="js/i18n.js?v=2.2.27"></script>
 <script src="js/capture-options.js"></script>
-<script src="js/bridge.js?v=2.2.26"></script>
+<script src="js/bridge.js?v=2.2.27"></script>
 <script src="js/theme.js"></script>
 <script src="js/popup.js"></script>
 <script src="js/capture-help.js"></script>
 <script src="js/terminal.js"></script>
 <script src="js/ui-state.js"></script>
-<script src="js/report.js?v=2.2.26"></script>
+<script src="js/report.js?v=2.2.27"></script>
 <script src="js/updates-data.js"></script>
 <script src="js/updates.js"></script>
 <script src="js/survey-data.js"></script>
 <script src="js/survey.js"></script>
-<script src="js/extensions-data.js?v=2.2.26"></script>
-<script src="js/extensions.js?v=2.2.26"></script>
-<script src="js/realtime.js?v=2.2.26"></script>
-<script src="js/network.js?v=2.2.26"></script>
-<script src="js/reports.js?v=2.2.26"></script>
+<script src="js/extensions-data.js?v=2.2.27"></script>
+<script src="js/extensions.js?v=2.2.27"></script>
+<script src="js/realtime.js?v=2.2.27"></script>
+<script src="js/network.js?v=2.2.27"></script>
+<script src="js/reports.js?v=2.2.27"></script>
 <script src="js/update.js"></script>
 <script src="js/collapse.js"></script>
 <script src="js/split.js"></script>

@@ -140,14 +140,24 @@
 }
 
 /* ── 卡片折叠 ── */
-/* 用 grid-template-rows 1fr → 0fr 做高度动画：内容多高都能收干净，不依赖固定 max-height */
+/* 用 grid-template-rows 1fr → 0fr 做高度动画：内容多高都能收干净，不依赖固定 max-height。
+   2.2.27 流畅度优化：三处（高度 / 标题下边距 / 箭头）共用同一条 ease 曲线与时长，
+   避免 margin 瞬间跳变造成顿挫；will-change 提前提示合成层。 */
 .card-body {
   display: grid;
   grid-template-rows: 1fr;
-  transition: grid-template-rows 0.2s ease;
+  transition: grid-template-rows 0.26s cubic-bezier(0.4, 0, 0.2, 1);
+  will-change: grid-template-rows;
 }
-.card-body-inner { overflow: hidden; min-height: 0; }
+.card-body-inner {
+  overflow: hidden;
+  min-height: 0;
+  opacity: 1;
+  transition: opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
 .card.is-collapsed .card-body { grid-template-rows: 0fr; }
+.card.is-collapsed .card-body-inner { opacity: 0; }
+.card-title { transition: margin-bottom 0.26s cubic-bezier(0.4, 0, 0.2, 1); }
 .card.is-collapsed .card-title { margin-bottom: 0; }
 
 .card-toggle {
@@ -177,7 +187,7 @@
   stroke-linecap: round;
   stroke-linejoin: round;
   transform: rotate(180deg);
-  transition: transform 0.2s ease;
+  transition: transform 0.26s cubic-bezier(0.4, 0, 0.2, 1);
 }
 .card.is-collapsed .card-toggle svg { transform: rotate(0deg); }
 
@@ -507,11 +517,16 @@ body.is-col-resizing * { cursor: col-resize !important; user-select: none !impor
 }
 #capHelpModal .upd-modal-actions { flex: 0 0 auto; margin-top: 0.6rem; }
 /* 全局热键编辑（2.2.2：按钮捕获，去掉修饰键勾选与下拉） */
-.hotkey-block { display: flex; flex-direction: column; gap: 0.4rem; margin-top: 0.5rem; }
-.hotkey-rows { display: flex; flex-direction: column; gap: 0.35rem; }
+/* 2.2.27：热键设置区整体左对齐——不允许 space-between 把勾选框与说明推到两端，
+   也不给行首额外缩进；与卡片正文左边缘齐平。 */
+.hotkey-block {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start;
+  gap: 0.4rem; margin-top: 0.5rem; width: 100%;
+}
+.hotkey-rows { display: flex; flex-direction: column; gap: 0.35rem; align-items: flex-start; width: 100%; }
 .hotkey-row {
-  display: flex; align-items: center; gap: 0.55rem;
-  padding-left: 1.4rem;
+  display: flex; align-items: center; justify-content: flex-start; gap: 0.55rem;
+  padding-left: 0;
   flex-wrap: wrap;
 }
 .hotkey-row > .field-label { flex: none; width: 5rem; }

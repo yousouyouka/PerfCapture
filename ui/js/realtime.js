@@ -453,23 +453,9 @@
   const tx = (k, fb) => (typeof t === 'function' ? t(k, fb) : fb);
   const byId = (id) => document.getElementById(id);
 
-  /* 1) 折叠：状态存 localStorage，默认「监控设置」展开、「浮窗设置」收起 */
-  document.querySelectorAll('.rt-board-head').forEach((head) => {
-    const body = head.parentElement.querySelector('.rt-board-body');
-    if (!body) return;
-    const key = 'perf.realtime.board.' + head.dataset.board;
-    let open = head.getAttribute('aria-expanded') === 'true';
-    try {
-      const v = localStorage.getItem(key);
-      if (v === '1') open = true; else if (v === '0') open = false;
-    } catch (e) { }
-    const apply = () => { head.setAttribute('aria-expanded', String(open)); body.hidden = !open; };
-    apply();
-    head.addEventListener('click', () => {
-      open = !open; apply();
-      try { localStorage.setItem(key, open ? '1' : '0'); } catch (e) { }
-    });
-  });
+  /* 1) 折叠：2.2.27 起统一由 collapse.js 驱动（.card[data-collapse] + .card-toggle），
+        状态键为 rtMonitor / rtOverlay；默认「监控设置」展开、「浮窗设置」收起由 DOM 的
+        aria-expanded 与 collapse.js 的 localStorage 记忆共同决定。 */
 
   /* 2) 浮窗设置 */
   const ANCHORS = ['tl', 't', 'tr', 'l', 'c', 'r', 'bl', 'b', 'br'];

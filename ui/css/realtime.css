@@ -95,8 +95,8 @@
   padding: 0.7rem 0.85rem 0.8rem;
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-edge);
 }
 
 .rt-col-title {
@@ -271,39 +271,16 @@
 }
 .realtime-wrap { position: relative; }
 
-/* ---- 顶部板块（监控设置 / 浮窗设置）：可收起 ---- */
-.rt-board {
-  flex: 0 0 auto;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--card);
-  overflow: hidden;
-}
-.rt-board-head {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.5rem 0.8rem;
-  background: transparent;
-  border: 0;
-  color: var(--text-strong);
-  font: inherit;
-  font-size: 0.8rem;
-  cursor: pointer;
-  text-align: left;
-}
-.rt-board-head:hover { background: var(--tile); }
-.rt-board-caret { color: var(--faint); font-size: 0.7rem; transition: transform 0.15s ease; }
-.rt-board-head[aria-expanded='false'] .rt-board-caret { transform: rotate(-90deg); }
+/* ---- 顶部板块（监控设置 / 浮窗设置）----
+   2.2.27：改用与性能采集「采集设置」同款的 .card + .card-toggle + grid 高度动画，
+   外壳与动画由 layout.css / components.css / collapse.js 统一提供，这里只留板块内部布局。 */
+.rt-board { flex: 0 0 auto; }
 .rt-board-body {
-  padding: 0.15rem 0.8rem 0.7rem;
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
+  padding-top: 0.1rem;
 }
-.rt-board-body[hidden] { display: none; }
 .rt-set-row {
   display: flex;
   align-items: center;
@@ -410,7 +387,8 @@
   padding: 0.6rem 0.85rem 0.7rem;
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-edge);
   flex: 0 0 auto;
 }
 .rt-fps-head { display: flex; align-items: baseline; gap: 0.5rem; }

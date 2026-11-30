@@ -20,8 +20,8 @@ function New-DefaultConfig {
         netAlertIfMB = @{}
         # 历史保留天数（2.2.9）：30–3650，默认 400；改小立即裁剪
         netKeepDays = 400
-        # 后台累计（2.2.15）：默认关闭；开启后由登录计划任务继续累计，关掉程序也不中断
-        netBackground = $false
+        # 后台累计（2.2.15；2.2.27 起默认开启）：由登录计划任务继续累计，关掉程序也不中断
+        netBackground = $true
         # 应用用量（2.2.26）：默认开启，无独立开关；随 netBackground 由后台代理统一累计
         netAppUsage = $true
         # 统计区间（2.2.15 · G）：默认滚动 30 天；custom 才存固定起止日期

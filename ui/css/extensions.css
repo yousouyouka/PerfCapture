@@ -18,7 +18,8 @@
   gap: 1rem;
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-edge);
   padding: 0.85rem 1rem;
   box-shadow: var(--shadow);
 }
@@ -109,9 +110,9 @@
 .ext-card {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--card-radius);
   padding: 0.8rem 0.95rem;
-  box-shadow: var(--shadow);
+  box-shadow: var(--card-edge);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .ext-card:hover { border-color: var(--line-strong); box-shadow: var(--shadow-hover); }

@@ -1379,7 +1379,7 @@ if ($bootstrapWin -notmatch [regex]::Escape('Join-Path $script:Root ''PerfCaptur
 if ($agentHostPs -notmatch 'RunLevel Highest') { Bad '后台累计代理未提升到 Highest（应用用量 KNET ETW 需要管理员）' }
 if ($agentHostPs -match 'HKCU.*Run') { Bad '后台累计不得退回 Run 登录项（会闪窗且不隐藏）' }
 $setPsBg = Get-Content (Join-Path $root 'src\app\20-Settings.ps1') -Raw -Encoding UTF8
-if ($setPsBg -notmatch 'netBackground\s*=\s*\$false') { Bad '配置默认值缺 netBackground = $false' }
+if ($setPsBg -notmatch 'netBackground\s*=\s*\$true') { Bad '配置默认值缺 netBackground = $true（2.2.27 起默认开启）' }
 if ($setPsBg -notmatch [regex]::Escape("'netBackground'")) { Bad '20-Settings.ps1 缺 netBackground 校验/载入' }
 if ($capPs -notmatch [regex]::Escape("'netBackground'")) { Bad 'saveSettings 白名单缺 netBackground（改了不落盘）' }
 if ((Get-Content (Join-Path $root 'src\app\90-Main.ps1') -Raw -Encoding UTF8) -notmatch 'Sync-NetBackground') { Bad '启动时没有校正后台累计任务' }

@@ -109,14 +109,128 @@ $runner = [scriptblock]::Create($src.Substring($s0, $e0 - $s0))
 $helperSrc = [IO.File]::ReadAllText($helperPath)
 # 强制型代理：.NET 对 127.0.0.1 目标会自动绕过普通 WebProxy，
 # 这里用一个永远不绕过的 IWebProxy 模拟「系统代理把本机地址也接管了」的场景。
-Add-Type -TypeDefinition @'
+# 同时带一个最小 HTTPS mock（下载 worker 的 Test-Host 要求 https）——用编译类保证并发与回调可用。
+try {
+    Add-Type -TypeDefinition @'
 using System;
 using System.Net;
+using System.Net.Http;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Threading;
+
 public class PerfCaptureForcedProxy : IWebProxy {
     public Uri Address { get; set; }
     public ICredentials Credentials { get; set; }
     public Uri GetProxy(Uri destination) { return Address; }
     public bool IsBypassed(Uri host) { return false; }
+}
+
+public static class B138Tls {
+    public static bool Accept(object s, X509Certificate c, X509Chain ch, SslPolicyErrors e) { return true; }
+    public static bool AcceptHttp(HttpRequestMessage req, X509Certificate2 cert, X509Chain chain, SslPolicyErrors errors) { return true; }
+}
+
+public class B138TlsMock {
+    readonly byte[] _payload;
+    readonly X509Certificate2 _cert;
+    TcpListener _listener;
+    Thread _loop;
+    public int Port;
+    public volatile bool Stop;
+    public int Hits;
+    public B138TlsMock(byte[] payload, byte[] pfx, string pass) {
+        _payload = payload;
+        _cert = LoadCert(pfx, pass);
+    }
+    static X509Certificate2 LoadCert(byte[] pfx, string pass) {
+        try {
+            Type loader = Type.GetType("System.Security.Cryptography.X509Certificates.X509CertificateLoader, System.Security.Cryptography");
+            if (loader != null) {
+                System.Reflection.MethodInfo m = loader.GetMethod("LoadPkcs12", new Type[] { typeof(byte[]), typeof(string), typeof(X509KeyStorageFlags) });
+                if (m != null) return (X509Certificate2)m.Invoke(null, new object[] { pfx, pass, X509KeyStorageFlags.DefaultKeySet });
+            }
+        } catch { }
+        System.Reflection.ConstructorInfo ci = typeof(X509Certificate2).GetConstructor(new Type[] { typeof(byte[]), typeof(string) });
+        return (X509Certificate2)ci.Invoke(new object[] { pfx, pass });
+    }
+    public void Start() {
+        _listener = new TcpListener(IPAddress.Loopback, 0);
+        _listener.Start();
+        Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+        _loop = new Thread(AcceptLoop);
+        _loop.IsBackground = true;
+        _loop.Start();
+    }
+    void AcceptLoop() {
+        while (!Stop) {
+            try {
+                if (!_listener.Pending()) { Thread.Sleep(10); continue; }
+                TcpClient c = _listener.AcceptTcpClient();
+                ThreadPool.QueueUserWorkItem(delegate(object o) { Handle((TcpClient)o); }, c);
+            } catch { if (Stop) break; }
+        }
+        try { _listener.Stop(); } catch { }
+    }
+    void Handle(TcpClient client) {
+        try {
+            using (client) {
+                client.ReceiveTimeout = 5000; client.SendTimeout = 5000;
+                SslStream ssl = new SslStream(client.GetStream(), false);
+                ssl.AuthenticateAsServer(_cert, false, SslProtocols.Tls12, false);
+                StringBuilder sb = new StringBuilder();
+                byte[] one = new byte[1];
+                while (sb.Length < 8192) {
+                    int n = ssl.Read(one, 0, 1);
+                    if (n <= 0) break;
+                    sb.Append((char)one[0]);
+                    if (sb.Length >= 4 && sb.ToString(sb.Length - 4, 4) == "\r\n\r\n") break;
+                }
+                Interlocked.Increment(ref Hits);
+                string hdr = "HTTP/1.1 200 OK\r\nContent-Length: " + _payload.Length + "\r\nConnection: close\r\n\r\n";
+                byte[] hb = Encoding.ASCII.GetBytes(hdr);
+                ssl.Write(hb, 0, hb.Length);
+                ssl.Write(_payload, 0, _payload.Length);
+                ssl.Flush();
+            }
+        } catch { }
+    }
+    public void Close() { Stop = true; try { if (_listener != null) _listener.Stop(); } catch { } }
+}
+'@ -Language CSharp -ErrorAction Stop
+} catch {
+    Write-Host ("  ❌ B138 C# 编译失败: " + $_.Exception.Message) -ForegroundColor Red
+    $script:fail++
+}
+$certPass = 'perfcap-probe'
+$rsaKey = [System.Security.Cryptography.RSA]::Create(2048)
+$certReq = New-Object System.Security.Cryptography.X509Certificates.CertificateRequest('CN=127.0.0.1', $rsaKey, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+$selfCert = $certReq.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1), [DateTimeOffset]::UtcNow.AddDays(30))
+$certPfx = $selfCert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx, $certPass)
+$selfCert.Dispose(); $rsaKey.Dispose()
+[System.Net.ServicePointManager]::ServerCertificateValidationCallback = [System.Net.Security.RemoteCertificateValidationCallback][B138Tls]::Accept
+[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+$tlsBody = [Text.Encoding]::ASCII.GetBytes('DIRECT')
+$tlsTarget = [B138TlsMock]::new($tlsBody, $certPfx, $certPass)
+$tlsTarget.Start()
+$tlsUrl = 'https://127.0.0.1:' + [int]$tlsTarget.Port + '/file.bin'
+$tlsPatch = @'
+
+function New-ProxyHttpClient($ProxyInfo, [int]$TimeoutMs) {
+    $handler = New-Object System.Net.Http.HttpClientHandler
+    if ($ProxyInfo -and $ProxyInfo.active -and $ProxyInfo.webProxy) {
+        $handler.Proxy = $ProxyInfo.webProxy
+        $handler.UseProxy = $true
+    } else {
+        $handler.UseProxy = $false
+    }
+    try { $handler.ServerCertificateCustomValidationCallback = [System.Func[System.Net.Http.HttpRequestMessage, System.Security.Cryptography.X509Certificates.X509Certificate2, System.Security.Cryptography.X509Certificates.X509Chain, System.Net.Security.SslPolicyErrors, bool]][B138Tls]::AcceptHttp } catch { }
+    $client = New-Object System.Net.Http.HttpClient($handler)
+    $client.Timeout = [TimeSpan]::FromMilliseconds($TimeoutMs)
+    return $client
 }
 '@
 # 注入一个「系统代理指向坏端口」的助手：不改注册表，也不影响其它进程。
@@ -128,7 +242,7 @@ $override = @"
     return @{ mode='proxy'; label='proxy(bad.proxy.invalid:9)'; endpoint='bad.proxy.invalid:9'; source='explicit'; webProxy=`$wp; active=`$true }
 }
 "@
-$injected = $helperSrc + $override
+$injected = $helperSrc + $override + $tlsPatch
 $work = Join-Path $env:TEMP ('PerfCapture-B138-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $work -Force | Out-Null
 $payload = [Text.Encoding]::ASCII.GetBytes('DIRECT')
@@ -136,9 +250,10 @@ $sha = ([BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create()
 $cts = New-Object System.Threading.CancellationTokenSource
 $out = Join-Path $work 'setup.exe'
 # 单源跳过探测阶段，直接验证「代理下载失败 → 同一源直连重试」这条关键回退路径。
-$res = @(& $runner -Urls @($targetUrl) -OutPath $out -PartPath ($out + '.part') -MaxBytes 1048576 `
+$res = @(& $runner -Urls @($tlsUrl) -OutPath $out -PartPath ($out + '.part') -MaxBytes 1048576 `
     -ExpectedSize $payload.Length -AllowedHosts @('127.0.0.1') -Token $cts.Token `
-    -ProbeMs 1500 -StallSec 10 -NetProxyHelper $injected)[0]
+    -ProbeMs 1500 -StallSec 10 -SampleBytes 0 -NetProxyHelper $injected)[0]
+if (-not $res.ok -and $res.log) { foreach ($ln in @($res.log)) { Write-Host ("    [log] " + $ln) -ForegroundColor DarkGray } }
 Assert ($res.ok -eq $true) ('坏代理下直连回退下载成功（err=' + [string]$res.err + '）') ('回退失败: ' + [string]$res.err)
 Assert ([string]$res.sha256 -eq $sha) '回退下载的内容哈希正确' ('哈希不符: ' + $res.sha256)
 $log = @($res.log) -join ' | '
@@ -156,5 +271,6 @@ Assert ($entry -match "'06-NetProxy\.ps1'") '入口已加载 06-NetProxy.ps1' '�
 
 Stop-Mock $target
 Stop-Mock $proxy
+try { $tlsTarget.Close() } catch { }
 Write-Host ("== B138 完成：{0} 项失败 ==" -f $fail) -ForegroundColor $(if ($fail) { 'Red' } else { 'Green' })
 if ($fail) { exit 1 }

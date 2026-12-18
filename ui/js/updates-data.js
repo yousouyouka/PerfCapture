@@ -19,6 +19,14 @@ window.PerfUpdateAreas = ['capture', 'realtime', 'network', 'other'];
 
 window.PerfUpdates = [
   {
+    date: '2026-12-18', version: '2.2.42',
+    title: '更新下载代理并行与慢源切换',
+    items: [
+      ['install', '更新下载把代理与直连放进同一候选池并行实测，不再等代理全失败才走直连；每个地址按自己的代理规则判断。', 'other'],
+      ['install', '下载中途连续 6 秒低于 64 KB/s 会切换到下一个候选源；续传前核对服务器返回的续传区间，不符则删除半截文件从头下载。', 'other']
+    ]
+  },
+  {
     date: '2026-12-18', version: '2.2.41',
     title: '更新下载选源与清理',
     items: [

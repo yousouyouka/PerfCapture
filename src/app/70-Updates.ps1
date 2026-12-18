@@ -227,20 +227,30 @@ return [pscustomobject]@{
 
 $script:UpdateDownloadScript = @'
 param($Urls, $OutPath, $PartPath, $MaxBytes, $ExpectedSize, $AllowedHosts, $Token, $ProbeMs, $StallSec,
-    $SampleBytes = 131072, $SampleMs = 2000, $MinBps = 65536, $SampleTopN = 3, [string]$NetProxyHelper)
+    $SampleBytes = 131072, $SampleMs = 2000, $MinBps = 65536, $SampleTopN = 3, $SwitchWindowSec = 6,
+    $ProxyOverride = $null, [string]$NetProxyHelper)
 if ($NetProxyHelper) { . ([scriptblock]::Create($NetProxyHelper)) }
+# $proxyInfo 仅用于汇总日志与直连兜底判断；实际候选路由按每个 URL 单独生成（PAC 可按主机给出不同结论）。
 $proxyInfo = Get-NetProxyDescriptor ([string]@($Urls)[0])
 $directInfo = Get-DirectProxyInfo
-# 2.1.8 下载引擎：探测排序 → 多源接力（.part 续传）→ 整体 SHA-256。
-# 与扩展供应层同一套策略：先并发试首字节，慢源/死源不再各消耗一次完整超时；
-# 换源不丢进度（.part 保留，新源用 Range 续），最终仍以清单里的整包哈希为准。
 function Test-Host($uri) {
     # 与宿主版 Test-UpdateHost 保持一致：白名单主机 + 仅 HTTPS。
     # 少了 scheme 校验时，重定向到 http://白名单主机 会通过（虽然后面还有验签兜底）。
     try { return ($uri.Scheme -eq 'https' -and $AllowedHosts -contains $uri.Host.ToLowerInvariant()) } catch { return $false }
 }
+function Get-RouteCandidates($u) {
+    $routes = @()
+    try { if (Get-Command Get-NetRouteCandidates -ErrorAction SilentlyContinue) { $routes = @(Get-NetRouteCandidates ([string]$u) $ProxyOverride) } } catch { $routes = @() }
+    if (-not $routes.Count) {
+        # 兼容：助手未提供 Get-NetRouteCandidates 时按同一规则兜底构造
+        $pi = $ProxyOverride
+        if (-not $pi) { try { $pi = Get-NetProxyDescriptor ([string]$u) } catch { $pi = $null } }
+        if ($pi -and $pi.active) { $routes += @{ label = [string]$pi.label; info = $pi } }
+        $routes += @{ label = 'none'; info = (Get-DirectProxyInfo) }
+    }
+    return @($routes)
+}
 $log = New-Object System.Collections.Generic.List[string]
-$log.Add('proxy ' + $proxyInfo.label)
 function Fail([string]$code, [bool]$keepPart = $false) {
     # 全源失败时保留 .part：下次重试/重启后能接着下（大小与整包哈希仍会兜底校验）。
     if (-not $keepPart) {
@@ -248,28 +258,38 @@ function Fail([string]$code, [bool]$keepPart = $false) {
     }
     return [pscustomobject]@{ ok = $false; err = $code; sha256 = ''; size = 0; url = ''; proxy = $proxyInfo.label; log = @($log) }
 }
-$ordered = @($Urls | Where-Object { $_ })
+$ordered = New-Object System.Collections.ArrayList
+foreach ($u in @($Urls | Where-Object { $_ })) {
+    foreach ($r in @(Get-RouteCandidates $u)) {
+        [void]$ordered.Add([pscustomobject]@{ Url = [string]$u; RouteLabel = [string]$r.label; Info = $r.info })
+    }
+}
+$log.Add('proxy ' + ((@($ordered | ForEach-Object { $_.RouteLabel }) | Select-Object -Unique) -join ','))
 
-# ---------- 1. 探测：并发 Range 0-0，按首字节耗时排队 ----------
+# ---------- 1. 探测：并发 Range 0-0，按首字节耗时排队（代理/直连候选同池竞速） ----------
 if ($ordered.Count -gt 1) {
-    $http = $null
+    $clients = @{}
     $cts = $null
     try {
         try { Add-Type -AssemblyName System.Net.Http -ErrorAction Stop } catch { throw 'nohttp' }
-        $http = New-ProxyHttpClient $proxyInfo ([int]$ProbeMs + 2000)
-        try { $http.DefaultRequestHeaders.UserAgent.ParseAdd('PerfCapture/2.1') } catch { }
         $cts = New-Object System.Threading.CancellationTokenSource
         $cts.CancelAfter([int]$ProbeMs)
         $jobs = @()
-        foreach ($u in $ordered) {
+        foreach ($c in $ordered) {
+            $http = $clients[[string]$c.RouteLabel]
+            if (-not $http) {
+                $http = New-ProxyHttpClient $c.Info ([int]$ProbeMs + 2000)
+                try { $http.DefaultRequestHeaders.UserAgent.ParseAdd('PerfCapture/2.1') } catch { }
+                $clients[[string]$c.RouteLabel] = $http
+            }
             $w = [Diagnostics.Stopwatch]::StartNew()
             $t = $null
             try {
-                $rq = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Get, [string]$u)
+                $rq = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Get, [string]$c.Url)
                 $rq.Headers.Range = New-Object System.Net.Http.Headers.RangeHeaderValue(0, 0)
                 $t = $http.SendAsync($rq, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cts.Token)
             } catch { }
-            $jobs += [pscustomobject]@{ Url = [string]$u; Task = $t; Sw = $w; Ms = -1; Ok = $false; Status = 0; SampleState = ''; SampleBps = 0.0 }
+            $jobs += [pscustomobject]@{ Url = [string]$c.Url; RouteLabel = [string]$c.RouteLabel; Info = $c.Info; Task = $t; Sw = $w; Ms = -1; Ok = $false; Status = 0; SampleState = ''; SampleBps = 0.0 }
         }
         $tasks = @($jobs | Where-Object { $_.Task } | ForEach-Object { $_.Task })
         # 等到所有探测都完成或总预算用完（原来的 WaitAny 只等第一个完成的，慢一点的可达源会被误判 unreachable）
@@ -286,7 +306,7 @@ if ($ordered.Count -gt 1) {
                 } catch { }
             }
             try { $j.Sw.Stop() } catch { }
-            $log.Add('probe ' + $j.Url + ' -> ' + $(if ($j.Ok) { [string]$j.Ms + 'ms' } else { 'unreachable' }))
+            $log.Add('probe ' + $j.Url + ' via ' + $j.RouteLabel + ' -> ' + $(if ($j.Ok) { [string]$j.Ms + 'ms' } else { 'unreachable' }))
         }
         # 阶段一收尾：取消未完成的探测任务并等待一小会儿，避免后台连接拖到下载阶段
         try { $cts.Cancel() } catch { }
@@ -295,7 +315,7 @@ if ($ordered.Count -gt 1) {
         # 首字节快不等于下载快：对首字节最快的头几个可达源读一小段（Range 0-(SampleBytes-1)），
         # 按"首字节耗时 + 整包大小/实测吞吐"排序。只读内存、不落盘；取样失败只降级，不阻断下载。
         function Get-RankedUrls($jobs, [double]$minBps, [long]$expectedSize) {
-            $ranked = New-Object System.Collections.Generic.List[string]
+            $ranked = New-Object System.Collections.Generic.List[object]
             $okJobs = @($jobs | Where-Object { $_.Ok })
             if ($okJobs.Count -eq 0) { return @() }
             $healthy = @(); $unmeasured = @(); $slow = @()
@@ -309,32 +329,38 @@ if ($ordered.Count -gt 1) {
                         if ($expectedSize -gt 0) { [double]$_.Ms + ([double]$expectedSize * 1000.0 / [math]::Max(1.0, [double]$_.SampleBps)) }
                         else { -[double]$_.SampleBps }
                     } }, @{ Expression = { [int]$_.Ms } })
-            foreach ($j in $hSorted) { [void]$ranked.Add([string]$j.Url) }
-            foreach ($j in @($unmeasured | Sort-Object -Property @{ Expression = { [int]$_.Ms } })) { [void]$ranked.Add([string]$j.Url) }
-            foreach ($j in @($slow | Sort-Object -Property @{ Expression = { -[double]$_.SampleBps } }, @{ Expression = { [int]$_.Ms } })) { [void]$ranked.Add([string]$j.Url) }
-            return @($ranked)
+            foreach ($j in $hSorted) { [void]$ranked.Add($j) }
+            foreach ($j in @($unmeasured | Sort-Object -Property @{ Expression = { [int]$_.Ms } })) { [void]$ranked.Add($j) }
+            foreach ($j in @($slow | Sort-Object -Property @{ Expression = { -[double]$_.SampleBps } }, @{ Expression = { [int]$_.Ms } })) { [void]$ranked.Add($j) }
+            # 注意：List[object] 直接 @(...) 在 PowerShell 5.1 里会抛"Argument types do not match"，必须 ToArray()
+            return $ranked.ToArray()
         }
 
-        $good = @($jobs | Where-Object { $_.Ok } | Sort-Object -Property Ms | ForEach-Object { $_.Url })
+        $good = @($jobs | Where-Object { $_.Ok } | Sort-Object -Property Ms)
         if ($SampleBytes -gt 0 -and $good.Count -gt 1) {
             $topN = if ($SampleTopN -gt 0) { [int]$SampleTopN } else { 3 }
             $cands = @($jobs | Where-Object { $_.Ok } | Sort-Object -Property Ms | Select-Object -First $topN)
-            $shttp = $null; $scts = $null
+            $sclients = @{}
+            $scts = $null
             $sjobs = @()
             try {
-                $shttp = New-ProxyHttpClient $proxyInfo ([int]$SampleMs + 2000)
-                try { $shttp.DefaultRequestHeaders.UserAgent.ParseAdd('PerfCapture/2.1') } catch { }
                 $scts = New-Object System.Threading.CancellationTokenSource
                 $scts.CancelAfter([int]$SampleMs)
                 foreach ($j in $cands) {
+                    $scli = $sclients[[string]$j.RouteLabel]
+                    if (-not $scli) {
+                        $scli = New-ProxyHttpClient $j.Info ([int]$SampleMs + 2000)
+                        try { $scli.DefaultRequestHeaders.UserAgent.ParseAdd('PerfCapture/2.1') } catch { }
+                        $sclients[[string]$j.RouteLabel] = $scli
+                    }
                     $sw = [Diagnostics.Stopwatch]::StartNew()
                     $t = $null
                     try {
                         $rq = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Get, [string]$j.Url)
                         $rq.Headers.Range = New-Object System.Net.Http.Headers.RangeHeaderValue(0, [int64]($SampleBytes - 1))
-                        $t = $shttp.SendAsync($rq, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $scts.Token)
+                        $t = $scli.SendAsync($rq, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $scts.Token)
                     } catch { }
-                    $sjobs += [pscustomobject]@{ Url = [string]$j.Url; Job = $j; Task = $t; Resp = $null; ReadTask = $null; Sw = $sw; Done = $false; State = 'fail'; Bps = 0.0; Bytes = 0; Ms = 0 }
+                    $sjobs += [pscustomobject]@{ Url = [string]$j.Url; RouteLabel = [string]$j.RouteLabel; Job = $j; Task = $t; Resp = $null; ReadTask = $null; Sw = $sw; Done = $false; State = 'fail'; Bps = 0.0; Bytes = 0; Ms = 0 }
                 }
                 $sloop = [Diagnostics.Stopwatch]::StartNew()
                 $sampledCancelled = $false
@@ -397,19 +423,20 @@ if ($ordered.Count -gt 1) {
                     if (-not $sj.Done) { $sj.State = 'timeout'; $sj.Done = $true }
                     if ($sj.Resp) { try { $sj.Resp.Dispose() } catch { } }
                     foreach ($jj in $jobs) {
-                        if ([string]$jj.Url -eq [string]$sj.Url) {
+                        if ([string]$jj.Url -eq [string]$sj.Url -and [string]$jj.RouteLabel -eq [string]$sj.RouteLabel) {
                             if ($sj.State -eq 'ok' -or $sj.State -eq 'slow') { $jj.SampleState = 'ok' } else { $jj.SampleState = $sj.State }
                             $jj.SampleBps = [double]$sj.Bps
                         }
                     }
                     $msTxt = if ($sj.Ms -gt 0) { [string]$sj.Ms } else { [string][int]$sj.Sw.ElapsedMilliseconds }
-                    $log.Add('sample ' + $sj.Url + ' via ' + $proxyInfo.label + ' -> ' + [string]$sj.Bps + 'B/s (' + $msTxt + 'ms, ' + [string]$sj.Bytes + 'B, ' + $sj.State + ')')
+                    $log.Add('sample ' + $sj.Url + ' via ' + $sj.RouteLabel + ' -> ' + [string]$sj.Bps + 'B/s (' + $msTxt + 'ms, ' + [string]$sj.Bytes + 'B, ' + $sj.State + ')')
                 }
                 $good = @(Get-RankedUrls $jobs $MinBps $ExpectedSize)
             } catch {
+                $log.Add('sample error: ' + [string]$_.Exception.Message)
             } finally {
                 try { if ($scts) { $scts.Dispose() } } catch { }
-                try { if ($shttp) { $shttp.Dispose() } } catch { }
+                foreach ($c in @($sclients.Values)) { try { if ($c) { $c.Dispose() } } catch { } }
             }
         } else {
             if ($good.Count -ge 1 -and $SampleBytes -gt 0) { $log.Add('sample skipped(only)') }
@@ -431,7 +458,7 @@ if ($ordered.Count -gt 1) {
                         $t = $dhttp.SendAsync($rq, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $dcts.Token)
                         if ($t.IsCompleted) {
                             $rs = $t.GetAwaiter().GetResult()
-                            if ($rs -and $rs.IsSuccessStatusCode) { $j.Ok = $true; $j.Ms = [int]$j.Sw.ElapsedMilliseconds }
+                            if ($rs -and $rs.IsSuccessStatusCode) { $j.Ok = $true; $j.Ms = [int]$j.Sw.ElapsedMilliseconds; $j.RouteLabel = 'none'; $j.Info = $directInfo }
                             if ($rs) { $rs.Dispose() }
                         }
                     } catch { }
@@ -443,29 +470,27 @@ if ($ordered.Count -gt 1) {
                 try { if ($dhttp) { $dhttp.Dispose() } } catch { }
             }
         }
-        $bad = @($jobs | Where-Object { -not $_.Ok } | ForEach-Object { $_.Url })
+        $bad = @($jobs | Where-Object { -not $_.Ok })
         if ($good.Count) { $ordered = @($good + $bad) }
     } catch {
     } finally {
         try { if ($cts) { $cts.Dispose() } } catch { }
-        try { if ($http) { $http.Dispose() } } catch { }
+        foreach ($c in @($clients.Values)) { try { if ($c) { $c.Dispose() } } catch { } }
     }
 }
 
 # ---------- 2. 多源接力：续传写入 .part，失败换源继续 ----------
 $ok = $false
 $usedUrl = ''
-# M1：代理模式下一个源失败后再用直连试一次；直连模式只试一次。展平成一张尝试表，
-# 原有的「成功就 break、失败换下一源」语义不变，.part 仍跨尝试保留。
-$attempts = @()
-foreach ($u in $ordered) {
-    $attempts += [pscustomobject]@{ Url = $u; Proxy = $proxyInfo }
-    if ($proxyInfo.active) { $attempts += [pscustomobject]@{ Url = $u; Proxy = $directInfo } }
-}
+$usedRoute = [string]$proxyInfo.label
+# 尝试表就是排序后的候选（每个候选自带 Url 与路由 Info：代理 / 直连）。
+# 排序时 already 把代理与直连放进同一候选池并行竞速，这里不再按"源 × {代理,直连}"固定展开。
+$attempts = @($ordered)
 foreach ($a in $attempts) {
-    $u = $a.Url
-    $pi = $a.Proxy
-    $log.Add('attempt ' + $u + ' via ' + $pi.label)
+    $u = [string]$a.Url
+    $pi = $a.Info
+    $routeLabel = [string]$a.RouteLabel
+    $log.Add('attempt ' + $u + ' via ' + $routeLabel)
     if ($Token -and $Token.IsCancellationRequested) { return (Fail 'CANCELLED') }
     $existing = 0
     try { if (Test-Path -LiteralPath $PartPath) { $existing = [int64](Get-Item -LiteralPath $PartPath).Length } } catch { $existing = 0 }
@@ -495,7 +520,16 @@ foreach ($a in $attempts) {
     try {
         if (-not (Test-Host $resp.ResponseUri)) { $log.Add($u + ' -> redirect ' + $resp.ResponseUri.Host); continue }
         $code = [int]$resp.StatusCode
+        # 续写必须有连续性证据（R3）：206 且 Content-Range 起点 == 现有 .part 长度；否则删 .part 从 0 重下
         $append = ($code -eq 206 -and $existing -gt 0)
+        if ($append) {
+            $cr = ''
+            try { $cr = [string]$resp.Headers['Content-Range'] } catch { }
+            if (-not ($cr -match ('^bytes\s+' + [string][int64]$existing + '-'))) {
+                $log.Add($u + ' via ' + $routeLabel + ' -> bad Content-Range (' + $cr + '), restart')
+                $append = $false
+            }
+        }
         if (-not $append) {
             $existing = 0
             try { if (Test-Path -LiteralPath $PartPath) { Remove-Item -LiteralPath $PartPath -Force -ErrorAction SilentlyContinue } } catch { }
@@ -511,6 +545,9 @@ foreach ($a in $attempts) {
         $stream = $resp.GetResponseStream()
         $buf = New-Object byte[] 65536
         $recv = $existing
+        # 慢源中途切换（B2）：每 SwitchWindowSec 秒算一次窗口速率；低于 MinBps 且剩余不少时换下一个候选
+        $winSw = [Diagnostics.Stopwatch]::StartNew()
+        $winBytes = [int64]$recv
         while ($true) {
             if ($Token -and $Token.IsCancellationRequested) { throw 'CANCELLED' }
             $n = $stream.Read($buf, 0, $buf.Length)
@@ -518,6 +555,16 @@ foreach ($a in $attempts) {
             $fs.Write($buf, 0, $n)
             $recv += $n
             if ($MaxBytes -gt 0 -and $recv -gt $MaxBytes) { throw 'TOO_LARGE' }
+            if ($SwitchWindowSec -gt 0 -and $winSw.Elapsed.TotalSeconds -ge [double]$SwitchWindowSec) {
+                $winRate = ($recv - $winBytes) / [math]::Max(0.001, $winSw.Elapsed.TotalSeconds)
+                $remain = if ($ExpectedSize -gt 0) { [int64]$ExpectedSize - [int64]$recv } else { [int64]999999999 }
+                if ($winRate -lt [double]$MinBps -and $remain -gt (4.0 * [double]$MinBps * [double]$SwitchWindowSec)) {
+                    $log.Add('slow ' + [int]$winRate + 'B/s -> switch')
+                    throw 'SLOW_SWITCH'
+                }
+                $winBytes = [int64]$recv
+                $winSw.Restart()
+            }
         }
         $fs.Flush()
         $fs.Dispose(); $fs = $null
@@ -531,6 +578,7 @@ foreach ($a in $attempts) {
         }
         $ok = $true
         $usedUrl = [string]$u
+        $usedRoute = $routeLabel
         break
     } catch {
         $msg = [string]$_.Exception.Message
@@ -538,6 +586,10 @@ foreach ($a in $attempts) {
             try { if ($fs) { $fs.Dispose() } } catch { }
             try { if ($stream) { $stream.Dispose() } } catch { }
             return (Fail $msg)
+        }
+        if ($msg -eq 'SLOW_SWITCH') {
+            $log.Add($u + ' via ' + $routeLabel + ' -> slow, switch')
+            continue
         }
         $log.Add($u + ' -> ' + (($msg -split "`r?`n")[0]))
     } finally {
@@ -559,7 +611,7 @@ $size = 0
 try { $size = (Get-Item -LiteralPath $OutPath).Length } catch { }
 $hex = ''
 try { $hex = (Get-FileHash -LiteralPath $OutPath -Algorithm SHA256).Hash.ToLowerInvariant() } catch { }
-return [pscustomobject]@{ ok = $true; err = ''; sha256 = $hex; size = $size; url = $usedUrl; proxy = $proxyInfo.label; log = @($log) }
+return [pscustomobject]@{ ok = $true; err = ''; sha256 = $hex; size = $size; url = $usedUrl; proxy = $usedRoute; log = @($log) }
 '@
 
 # ---------- 检查更新（异步） ----------
@@ -838,6 +890,7 @@ function Start-UpdateDownload {
     [void]$ps.AddParameter('SampleMs', 2000)
     [void]$ps.AddParameter('MinBps', 65536)
     [void]$ps.AddParameter('SampleTopN', 3)
+    [void]$ps.AddParameter('SwitchWindowSec', 6)
     [void]$ps.AddParameter('NetProxyHelper', $script:NetProxyHelper)
     $handle = $ps.BeginInvoke()
     $script:UpdateState = 'downloading'

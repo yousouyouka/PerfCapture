@@ -56,6 +56,23 @@ function Get-DirectProxyInfo {
     return @{ mode = 'none'; label = 'none'; endpoint = ''; source = 'direct'; webProxy = $null; active = $false }
 }
 
+# 路由候选（B2）：按 URL 取代理描述符（PAC 可按主机给出不同结论）。
+# active=true → 代理与直连同时进入候选池并行竞速；否则只有直连。
+# $ProxyInfoOverride 仅供探针注入（生产不传）。返回 @(@{ label; info }, ...)。
+function Get-NetRouteCandidates {
+    param([string]$Url, $ProxyInfoOverride = $null)
+    $pi = $null
+    if ($ProxyInfoOverride) { $pi = $ProxyInfoOverride }
+    else {
+        try { $pi = Get-NetProxyDescriptor $Url } catch { $pi = $null }
+    }
+    $out = New-Object System.Collections.ArrayList
+    if ($pi -and $pi.active) { [void]$out.Add(@{ label = [string]$pi.label; info = $pi }) }
+    $di = Get-DirectProxyInfo
+    [void]$out.Add(@{ label = [string]$di.label; info = $di })
+    return @($out)
+}
+
 function Set-RequestProxy($Request, $ProxyInfo) {
     if ($ProxyInfo -and $ProxyInfo.active -and $ProxyInfo.webProxy) {
         $Request.Proxy = $ProxyInfo.webProxy

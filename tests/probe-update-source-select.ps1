@@ -31,6 +31,7 @@ $proxyHelper = [IO.File]::ReadAllText((Join-Path $root 'src\app\06-NetProxy.ps1'
 try {
     Add-Type -TypeDefinition @'
 using System;
+using System.Net;
 using System.Net.Http;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -45,6 +46,14 @@ public static class ProbeSelTls {
     public static bool AcceptHttp(HttpRequestMessage req, X509Certificate2 cert, X509Chain chain, SslPolicyErrors errors) { return true; }
 }
 
+// 强制型代理：IsBypassed 恒为 false，模拟"系统代理把本机地址也接管"的场景（探针用）
+public class SelForcedProxy : IWebProxy {
+    public Uri Address { get; set; }
+    public ICredentials Credentials { get; set; }
+    public Uri GetProxy(Uri destination) { return Address; }
+    public bool IsBypassed(Uri host) { return false; }
+}
+
 // 本地 HTTPS mock：每个连接独立线程处理，支持首字节延迟 / 限速 / 忽略 Range / 下载阶段 404。
 public class ProbeSrc {
     public readonly byte[] Payload;
@@ -55,9 +64,12 @@ public class ProbeSrc {
     public volatile bool Stop;
     public volatile int HeaderDelayMs;
     public volatile int RateBps;
+    public volatile int DownloadRateBps;   // >0：只在主下载阶段生效的限速（探测/取样仍用 RateBps）
     public volatile bool IgnoreRange;
     public volatile bool FailDownload;
     public volatile bool NotFound;
+    public volatile bool WrongContentRange; // 206 的 Content-Range 起点故意写成 0（测续传连续性校验）
+    public volatile int CloseAfter;          // >0：下载连接只发这么多字节就断开（测接力续传）
     public int Hits;
     public int ProbeHits;
     public int SampleHits;
@@ -159,11 +171,15 @@ public class ProbeSrc {
                     }
                     if (end < start) end = Payload.Length - 1;
                     int count = end - start + 1;
-                    WriteAscii(ssl, "HTTP/1.1 206 Partial Content\r\nContent-Length: " + count + "\r\nContent-Range: bytes " + start + "-" + (start + count - 1) + "/" + Payload.Length + "\r\nConnection: close\r\n\r\n");
+                    int crStart = WrongContentRange ? 0 : start;
+                    WriteAscii(ssl, "HTTP/1.1 206 Partial Content\r\nContent-Length: " + count + "\r\nContent-Range: bytes " + crStart + "-" + (crStart + count - 1) + "/" + Payload.Length + "\r\nConnection: close\r\n\r\n");
                 }
                 int off = start;
                 int sent = 0;
                 int limit = end - start + 1;
+                if (CloseAfter > 0 && !isProbe && !isSample && CloseAfter < limit) limit = CloseAfter;
+                int useRate = RateBps;
+                if (DownloadRateBps > 0 && !isProbe && !isSample) useRate = DownloadRateBps;
                 while (sent < limit) {
                     if (Stop) break;
                     int n = Math.Min(16384, limit - sent);
@@ -172,8 +188,8 @@ public class ProbeSrc {
                     off += n;
                     sent += n;
                     if (isSample) Interlocked.Add(ref SampleBytesSent, n);
-                    if (RateBps > 0) {
-                        int ms = (int)Math.Max(1, 1000.0 * n / RateBps);
+                    if (useRate > 0) {
+                        int ms = (int)Math.Max(1, 1000.0 * n / useRate);
                         Thread.Sleep(ms);
                     }
                 }
@@ -239,14 +255,15 @@ function New-Src([hashtable]$cfg) {
 function Get-SrcUrl($s) { return ('https://127.0.0.1:' + [int]$s.Port + '/PerfCapture-Setup.exe') }
 $hosts = @('127.0.0.1')
 
-function Invoke-Dl([string[]]$urls, [string]$tag, [long]$expectSize, [int]$sampleBytes = 131072, [int]$sampleMs = 2000, [double]$minBps = 65536, [int]$probeMs = 3000, $token = $null) {
+function Invoke-Dl([string[]]$urls, [string]$tag, [long]$expectSize, [int]$sampleBytes = 131072, [int]$sampleMs = 2000, [double]$minBps = 65536, [int]$probeMs = 3000, $token = $null, [int]$switchWindowSec = 6, $proxyOverride = $null) {
     $out = Join-Path $work ($tag + '.exe')
     $part = $out + '.part'
     $a = @{ Urls = $urls; OutPath = $out; PartPath = $part; MaxBytes = 62914560; ExpectedSize = $expectSize
         AllowedHosts = $hosts; ProbeMs = $probeMs; StallSec = 20
         SampleBytes = $sampleBytes; SampleMs = $sampleMs; MinBps = $minBps; SampleTopN = 3
-        NetProxyHelper = $proxyHelper }
+        SwitchWindowSec = $switchWindowSec; NetProxyHelper = $proxyHelper }
     if ($token) { $a.Token = $token }
+    if ($proxyOverride) { $a.ProxyOverride = $proxyOverride }
     return (& $runner @a)[0]
 }
 function Test-HasSample([object]$r, [string]$url, [string]$state) {
@@ -383,6 +400,40 @@ try {
     Assert (Test-Path -LiteralPath $keepTxt) 'T7 非 .part 文件不碰' 'T7 误删了无关文件'
     Assert (-not (Test-Path -LiteralPath $unpackDir)) 'T7 unpack-* 启动时清掉' 'T7 unpack-* 未清'
     Assert (Test-Path -LiteralPath $outside) 'T7 更新根之外的文件不动' 'T7 误删了根外文件'
+
+    # ---------- T8：代理与直连同池并行候选（-ProxyOverride 注入坏代理；直连成功） ----------
+    $pxTarget = New-Src @{ HeaderDelayMs = 0 }
+    $badProxy = @{ mode = 'proxy'; label = 'probe(bad.invalid:9)'; endpoint = 'bad.invalid:9'; source = 'explicit'; active = $true
+        webProxy = (New-Object SelForcedProxy) }
+    $badProxy.webProxy.Address = [Uri]'http://bad.invalid:9'
+    $r8 = Invoke-Dl -urls @((Get-SrcUrl $pxTarget)) -tag 'proxyroute' -expectSize $payload.Length -probeMs 2500 -proxyOverride $badProxy
+    if (-not $r8.ok) { foreach ($ln in @($r8.log)) { Write-Host ("    [log8] " + $ln) -ForegroundColor DarkGray } }
+    $log8 = @($r8.log) -join ' | '
+    Assert ($r8.ok -eq $true -and [string]$r8.sha256 -eq $payloadSha) "T8 坏代理下直连候选完成下载（err=$($r8.err)）" "T8 下载失败：$($r8.err)"
+    Assert ($log8 -match 'via probe\(bad\.invalid:9\)' -and $log8 -match 'via none') 'T8 代理与直连两条路由都进入候选日志' "T8 候选日志缺路由：$log8"
+    Assert ([string]$r8.proxy -eq 'none') "T8 结果记录实际使用的路由（proxy=$($r8.proxy)）" "T8 结果路由标签不对：$($r8.proxy)"
+    Assert ([int]$pxTarget.DownloadHits -ge 1) 'T8 目标服务收到真实下载请求' 'T8 目标服务没被下载'
+
+    # ---------- T9：下载中途源变慢 → 切换并续传（B2） ----------
+    $slowMid = New-Src @{ HeaderDelayMs = 0; DownloadRateBps = 20000 }
+    $fastAlt = New-Src @{ HeaderDelayMs = 150 }
+    $r9 = Invoke-Dl -urls @((Get-SrcUrl $slowMid), (Get-SrcUrl $fastAlt)) -tag 'slowswitch' -expectSize $payload.Length -sampleBytes 0 -switchWindowSec 2
+    if (-not $r9.ok) { foreach ($ln in @($r9.log)) { Write-Host ("    [log9] " + $ln) -ForegroundColor DarkGray } }
+    $log9 = @($r9.log) -join ' | '
+    Assert ($r9.ok -eq $true -and [string]$r9.sha256 -eq $payloadSha) "T9 慢源中途切换后下载成功（err=$($r9.err)）" "T9 切换失败：$($r9.err)"
+    Assert ([int]$slowMid.DownloadHits -ge 1 -and [int]$fastAlt.PartialHits -ge 1) "T9 先下慢源再切备用源续传（slowDl=$($slowMid.DownloadHits) altPartial=$($fastAlt.PartialHits)）" "T9 没发生中途切换：slowDl=$($slowMid.DownloadHits) altPartial=$($fastAlt.PartialHits)"
+    Assert ($log9 -match 'slow, switch') 'T9 日志记录了慢速切换' "T9 日志缺慢速切换：$log9"
+
+    # ---------- T10：206 的 Content-Range 起点不符 → 不续写、删 .part 从零重下（R3） ----------
+    $partSrc = New-Src @{ HeaderDelayMs = 0; CloseAfter = 300000 }
+    $wrongCr = New-Src @{ HeaderDelayMs = 20; WrongContentRange = $true }
+    $goodTail = New-Src @{ HeaderDelayMs = 80 }
+    $r10 = Invoke-Dl -urls @((Get-SrcUrl $partSrc), (Get-SrcUrl $wrongCr), (Get-SrcUrl $goodTail)) -tag 'badcr' -expectSize $payload.Length -sampleBytes 0
+    if (-not $r10.ok) { foreach ($ln in @($r10.log)) { Write-Host ("    [log10] " + $ln) -ForegroundColor DarkGray } }
+    $log10 = @($r10.log) -join ' | '
+    Assert ($r10.ok -eq $true -and [string]$r10.sha256 -eq $payloadSha) "T10 Content-Range 不符后仍能完成（err=$($r10.err)）" "T10 失败：$($r10.err)"
+    Assert ($log10 -match 'bad Content-Range') 'T10 日志记录了 Content-Range 不符' "T10 日志缺 Content-Range 校验：$log10"
+    Assert ([int]$goodTail.PartialHits -eq 0 -and [int]$goodTail.DownloadHits -ge 1) "T10 失败源被删后从零重下（goodPartial=$($goodTail.PartialHits) goodFull=$($goodTail.DownloadHits)）" "T10 没有从零重下：goodPartial=$($goodTail.PartialHits) goodFull=$($goodTail.DownloadHits)"
 } finally {
     foreach ($s in $mocks) { try { $s.Close() } catch { } }
 }

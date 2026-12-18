@@ -413,6 +413,12 @@ try {
     Assert ($log8 -match 'via probe\(bad\.invalid:9\)' -and $log8 -match 'via none') 'T8 代理与直连两条路由都进入候选日志' "T8 候选日志缺路由：$log8"
     Assert ([string]$r8.proxy -eq 'none') "T8 结果记录实际使用的路由（proxy=$($r8.proxy)）" "T8 结果路由标签不对：$($r8.proxy)"
     Assert ([int]$pxTarget.DownloadHits -ge 1) 'T8 目标服务收到真实下载请求' 'T8 目标服务没被下载'
+    $factRows = @($r8.sources)
+    $chosenFacts = @($factRows | Where-Object { $_.chosen })
+    Assert ($factRows.Count -ge 1 -and $chosenFacts.Count -eq 1) "T8 返回结构化诊断来源且只有一个 chosen（rows=$($factRows.Count)）" "T8 sources 结构不对：rows=$($factRows.Count) chosen=$($chosenFacts.Count)"
+    $factProps = @()
+    if ($factRows.Count) { $factProps = @($factRows[0].PSObject.Properties.Name) }
+    Assert (($factProps -contains 'host') -and ($factProps -contains 'route') -and ($factProps -contains 'state') -and ($factProps -contains 'ttfbMs') -and ($factProps -contains 'bps')) 'T8 诊断来源含 host/route/state/ttfbMs/bps 字段' "T8 诊断来源字段不全：$($factProps -join ',')"
 
     # ---------- T9：下载中途源变慢 → 切换并续传（B2） ----------
     $slowMid = New-Src @{ HeaderDelayMs = 0; DownloadRateBps = 20000 }

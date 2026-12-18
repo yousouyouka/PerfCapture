@@ -18,6 +18,10 @@
   const progWrap = byId('updProgress');
   const progBar = byId('updProgressBar');
   const progPct = byId('updProgressPct');
+  const diagWrap = byId('updDiag');
+  const diagList = byId('updDiagList');
+  const btnCopyDiag = byId('btnUpdCopyDiag');
+  const btnCopyLink = byId('btnUpdCopyLink');
   if (!banner || !btnCheck) return;
 
   let phase = 'idle';
@@ -36,6 +40,84 @@
   const setStatus = (s) => { if (statusEl) statusEl.textContent = s; };
   const bannerHead = () => fill(tx('update.banner', '有新版本 v{v}'), { v: info.version || '' });
   const fmtBytes = (typeof window.fmtBytes === 'function') ? window.fmtBytes : (b) => '';
+  const DIAG_STATE_KEYS = {
+    chosen: 'update.diag.stateChosen', healthy: 'update.diag.stateHealthy', slow: 'update.diag.stateSlow',
+    timeout: 'update.diag.stateTimeout', 'range-unsupported': 'update.diag.stateUnsupported',
+    unreachable: 'update.diag.stateUnreachable', unmeasured: 'update.diag.stateUnmeasured',
+    failed: 'update.diag.stateFailed', 'not-probed': 'update.diag.stateNotProbed'
+  };
+  const diagStateText = (st) => tx(DIAG_STATE_KEYS[st] || '', st || '');
+  const diagRouteText = (r) => (!r || r === 'none') ? tx('update.diag.routeDirect', '直连') : r;
+
+  /* 下载诊断（B5）：失败时逐源展示探测/取样结果；复制文本用稳定的机器可读格式，不含 IP 等隐私。 */
+  function diagText() {
+    const list = Array.isArray(info.sourceList) ? info.sourceList : [];
+    const ver = info.current || String(((byId('sidebarVersion') || {}).textContent) || '').replace(/^v/, '');
+    const asset = info.assetKind || ((list[0] && list[0].assetKind) || '-');
+    const head = 'PerfCapture ' + ver + ' · proxy=' + (info.proxyLabel || 'none') + ' · asset=' + asset;
+    const lines = list.map((s) => {
+      const route = (!s.route || s.route === 'none') ? 'direct' : s.route;
+      return String(s.host || '?') + ' via ' + route + ' ' + String(s.state || 'unknown') +
+        ' ttfb=' + (Number(s.ttfbMs) || 0) + 'ms speed=' + (Number(s.bps) || 0) + 'B/s';
+    });
+    return [head].concat(lines).join('\n');
+  }
+  function renderDiag() {
+    if (!diagWrap) return;
+    const list = (phase === 'error' && Array.isArray(info.sourceList)) ? info.sourceList : [];
+    if (!list.length) {
+      diagWrap.hidden = true;
+      if (diagList) diagList.textContent = '';
+      return;
+    }
+    diagWrap.hidden = false;
+    if (btnCopyLink) btnCopyLink.hidden = !(Array.isArray(info.urls) && info.urls.length);
+    if (!diagList) return;
+    diagList.textContent = '';
+    list.forEach((s) => {
+      const row = document.createElement('div');
+      row.className = 'upd-diag-row' + (s.chosen ? ' is-chosen' : '');
+      const host = document.createElement('span');
+      host.className = 'upd-diag-host';
+      host.textContent = String(s.host || '?');
+      const meta = document.createElement('span');
+      meta.className = 'upd-diag-meta';
+      const parts = [diagRouteText(s.route), diagStateText(s.state)];
+      if (Number(s.ttfbMs) > 0) parts.push(Number(s.ttfbMs) + ' ms');
+      if (Number(s.bps) > 0) parts.push(fmtBytes(Number(s.bps)) + '/s');
+      meta.textContent = parts.join(' · ');
+      row.appendChild(host);
+      row.appendChild(meta);
+      diagList.appendChild(row);
+    });
+  }
+  function fallbackCopy(text) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return !!ok;
+    } catch (e) { return false; }
+  }
+  function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        return navigator.clipboard.writeText(text).then(() => true, () => fallbackCopy(text));
+      }
+    } catch (e) { }
+    return Promise.resolve(fallbackCopy(text));
+  }
+  function flashButton(btn, key, fallback) {
+    if (!btn) return;
+    const old = btn.textContent;
+    btn.textContent = tx(key, fallback);
+    setTimeout(() => { try { btn.textContent = old; } catch (e) { } }, 1800);
+  }
 
   function showBanner(text, mainLabel, skipVisible) {
     banner.hidden = false;
@@ -161,6 +243,7 @@
         btnCheck.disabled = false;
         break;
     }
+    renderDiag();
   }
 
   const handlers = {
@@ -213,6 +296,19 @@
 
   if (chkAuto) {
     chkAuto.addEventListener('change', () => send({ cmd: 'setUpdateAuto', auto: chkAuto.checked }));
+  }
+
+  if (btnCopyDiag) {
+    btnCopyDiag.addEventListener('click', () => {
+      copyText(diagText()).then((ok) => { if (ok) flashButton(btnCopyDiag, 'update.diag.copied', '已复制诊断信息'); });
+    });
+  }
+  if (btnCopyLink) {
+    btnCopyLink.addEventListener('click', () => {
+      const urls = Array.isArray(info.urls) ? info.urls : [];
+      if (!urls.length) return;
+      copyText(urls.join('\n')).then((ok) => { if (ok) flashButton(btnCopyLink, 'update.diag.linkCopied', '已复制下载链接'); });
+    });
   }
 
   window.PerfUpdate = {

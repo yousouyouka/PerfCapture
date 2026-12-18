@@ -898,6 +898,15 @@ if ($provPs -notmatch 'Select-ProvisionSources') { Bad '扩展供应层没有源
 if (-not (Test-Path (Join-Path $root 'src\app\06-NetProxy.ps1'))) { Bad '缺 06-NetProxy.ps1（系统代理显式化助手）' }
 if ($entryPs -notmatch '06-NetProxy\.ps1') { Bad 'PerfCapture.ps1 未加载 06-NetProxy.ps1' }
 if ($updPs -notmatch 'NetProxyHelper' -or $provPs -notmatch 'NetProxyHelper') { Bad '更新/扩展 worker 未注入代理助手源码' }
+# 下载链路规划（B1/B2/B3/B5）：两级实测 / 路由并行 / 资产同探 / 结构化可观测
+if ($updPs -notmatch 'Get-RankedUrls') { Bad '下载 worker 缺两级实测排序（B1）' }
+if ($updPs -notmatch 'Get-NetRouteCandidates') { Bad '下载 worker 未使用路由候选（B2）' }
+if ($updPs -notmatch 'Get-SourceFacts') { Bad '下载 worker 缺结构化诊断来源（B5）' }
+if ($updPs -notmatch 'sourceList') { Bad '更新错误消息缺 sourceList（B5）' }
+$packSrcB5 = Get-Content (Join-Path $root 'build\pack.ps1') -Raw -Encoding UTF8
+if ($packSrcB5 -notmatch 'Get-PackChangelogNotes') { Bad 'pack.ps1 缺更新说明提取兼容（B5）' }
+$htmlUpdB5 = Get-Content (Join-Path $root 'ui\index.html') -Raw -Encoding UTF8
+if ($htmlUpdB5 -notmatch 'id="updDiag"') { Bad '设置页缺下载诊断区块（B5）' }
 if ($updPs -notmatch 'Set-RequestProxy' -or $provPs -notmatch 'Set-RequestProxy') { Bad '下载请求没有显式设置代理' }
 if ($updPs -notmatch 'retry probe direct' -or $provPs -notmatch 'retry probe direct') { Bad '代理失败时缺直连回退分支' }
 if (-not $updPs.Contains('StartsWith($root')) { Bad '运行安装包没有限制在下载目录内' }

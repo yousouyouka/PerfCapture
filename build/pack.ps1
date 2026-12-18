@@ -17,6 +17,31 @@ $buildDir = $PSScriptRoot
 $root     = Split-Path $buildDir -Parent
 $distRoot = Join-Path $root 'dist'
 
+# 更新说明提取（B5）：优先取标题全角括号里的摘要；没有括号时取该版本标题下第一行非空正文
+# （去 Markdown 前缀，截断 80 字）。旧实现只认 `## x.y.z — date（摘要）`，而 CHANGELOG 标题实际是
+# `## x.y.z — date`，导致 notes.zh 永远是"发布 x.y.z"。
+function Get-PackChangelogNotes {
+    param([string]$Text, [string]$Version)
+    if (-not $Text) { return '' }
+    $m = [regex]::Match($Text, ("(?m)^##\s+" + [regex]::Escape($Version) + "\s+—\s+\S+（([^）]+)）"))
+    if ($m.Success) { return $m.Groups[1].Value.Trim() }
+    $hm = [regex]::Match($Text, ("(?m)^##\s+" + [regex]::Escape($Version) + "\s+—[^\r\n]*(\r?\n|$)"))
+    if (-not $hm.Success) { return '' }
+    $rest = $Text.Substring($hm.Index + $hm.Length)
+    foreach ($line in ($rest -split "\r?\n")) {
+        $ln = $line.Trim()
+        if (-not $ln) { continue }
+        if ($ln.StartsWith('#')) { break }
+        if ($ln.StartsWith('>')) { $ln = $ln.Substring(1).Trim() }
+        $ln = $ln -replace '^[-*]\s+', ''
+        $ln = $ln -replace '\*\*|`', ''
+        if (-not $ln) { continue }
+        if ($ln.Length -gt 80) { $ln = $ln.Substring(0, 80).TrimEnd() + '…' }
+        return $ln
+    }
+    return ''
+}
+
 if (-not $Version) {
     $vf = Join-Path $root 'VERSION'
     if (Test-Path $vf) { $Version = (Get-Content $vf -Raw -Encoding UTF8).Trim() } else { $Version = '1.0.0' }
@@ -218,12 +243,11 @@ if (-not $NoManifest) {
         return @($jsd, $raw, $proxy, $rel)
     }
 
-    # 更新说明：取 CHANGELOG 里该版本标题
+    # 更新说明：取 CHANGELOG 里该版本标题（B5：兼容有/无全角括号摘要两种写法）
     $notesZh = ''
     try {
         $cl = Get-Content (Join-Path $stage 'CHANGELOG.md') -Raw -Encoding UTF8
-        $m = [regex]::Match($cl, ("(?m)^##\s+" + [regex]::Escape($Version) + "\s+—\s+\S+（([^）]+)）"))
-        if ($m.Success) { $notesZh = $m.Groups[1].Value }
+        $notesZh = Get-PackChangelogNotes -Text $cl -Version $Version
     } catch { }
     if (-not $notesZh) { $notesZh = "发布 $Version" }
 

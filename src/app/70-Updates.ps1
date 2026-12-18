@@ -271,12 +271,47 @@ function Get-RouteCandidates($u) {
     return @($routes)
 }
 $log = New-Object System.Collections.Generic.List[string]
+# 结构化诊断事实（B5）：每个候选源的 host / 资产 / 路由 / 状态码 / 首字节耗时 / 取样吞吐 / 状态。
+# 只含主机名，不含 IP；state 取值：chosen / healthy / slow / timeout / range-unsupported / unreachable / unmeasured / failed / not-probed。
+function Get-SourceFacts {
+    param([string]$chosenUrl = '', [string]$chosenRoute = '', [string]$chosenKind = '')
+    $rows = New-Object System.Collections.ArrayList
+    $probed = @()
+    try { if (Get-Variable -Name jobs -ErrorAction SilentlyContinue) { $probed = @($jobs) } } catch { $probed = @() }
+    if ($probed.Count -gt 0) {
+        foreach ($j in $probed) {
+            $hostName = ''; try { $hostName = ([Uri][string]$j.Url).Host } catch { }
+            $st = 'unreachable'
+            if ($j.Ok) {
+                $ss = [string]$j.SampleState
+                if ($ss -eq 'ok') { $st = if ([double]$j.SampleBps -ge [double]$MinBps) { 'healthy' } else { 'slow' } }
+                elseif ($ss -eq 'slow') { $st = 'slow' }
+                elseif ($ss -eq 'timeout') { $st = 'timeout' }
+                elseif ($ss -eq 'range-unsupported') { $st = 'range-unsupported' }
+                elseif ($ss -eq '') { $st = 'unmeasured' }
+                else { $st = 'failed' }
+            }
+            $chosen = ($j.Ok -and [string]$j.Url -eq $chosenUrl -and [string]$j.RouteLabel -eq $chosenRoute -and [string]$j.AssetKind -eq $chosenKind)
+            if ($chosen) { $st = 'chosen' }
+            [void]$rows.Add([pscustomobject]@{ host = $hostName; assetKind = [string]$j.AssetKind; route = [string]$j.RouteLabel; status = [int]$j.Status; ttfbMs = [int]$j.Ms; bps = [int]$j.SampleBps; state = $st; chosen = [bool]$chosen })
+        }
+    } else {
+        $ol = @()
+        try { if (Get-Variable -Name ordered -ErrorAction SilentlyContinue) { $ol = @($ordered) } } catch { $ol = @() }
+        foreach ($c in $ol) {
+            $hostName = ''; try { $hostName = ([Uri][string]$c.Url).Host } catch { }
+            $chosen = ([string]$c.Url -eq $chosenUrl -and [string]$c.RouteLabel -eq $chosenRoute -and [string]$c.AssetKind -eq $chosenKind)
+            [void]$rows.Add([pscustomobject]@{ host = $hostName; assetKind = [string]$c.AssetKind; route = [string]$c.RouteLabel; status = 0; ttfbMs = 0; bps = 0; state = $(if ($chosen) { 'chosen' } else { 'not-probed' }); chosen = [bool]$chosen })
+        }
+    }
+    return $rows.ToArray()
+}
 function Fail([string]$code, [bool]$keepPart = $false) {
     # 全源失败时保留 .part：下次重试/重启后能接着下（大小与整包哈希仍会兜底校验）。
     if (-not $keepPart) {
         try { if ($curPart -and (Test-Path -LiteralPath $curPart)) { Remove-Item -LiteralPath $curPart -Force -ErrorAction SilentlyContinue } } catch { }
     }
-    return [pscustomobject]@{ ok = $false; err = $code; sha256 = ''; size = 0; url = ''; proxy = $proxyInfo.label; assetKind = ''; name = ''; outPath = ''; log = @($log) }
+    return [pscustomobject]@{ ok = $false; err = $code; sha256 = ''; size = 0; url = ''; proxy = $proxyInfo.label; assetKind = ''; name = ''; outPath = ''; sources = @(Get-SourceFacts); log = @($log) }
 }
 $ordered = New-Object System.Collections.ArrayList
 foreach ($a in $assetList) {
@@ -659,7 +694,7 @@ $size = 0
 try { $size = (Get-Item -LiteralPath $outPath).Length } catch { }
 $hex = ''
 try { $hex = (Get-FileHash -LiteralPath $outPath -Algorithm SHA256).Hash.ToLowerInvariant() } catch { }
-return [pscustomobject]@{ ok = $true; err = ''; sha256 = $hex; size = $size; url = $usedUrl; proxy = $usedRoute; assetKind = $usedAssetKind; name = $usedName; outPath = $outPath; log = @($log) }
+return [pscustomobject]@{ ok = $true; err = ''; sha256 = $hex; size = $size; url = $usedUrl; proxy = $usedRoute; assetKind = $usedAssetKind; name = $usedName; outPath = $outPath; sources = @(Get-SourceFacts $usedUrl $usedRoute $usedAssetKind); log = @($log) }
 '@
 
 # ---------- 检查更新（异步） ----------
@@ -1014,9 +1049,11 @@ function Complete-UpdateDownload {
         # 换源/换资产都在 worker 内部完成，这里只负责如实汇报每个候选的结果。
         $trail = ''
         if ($res -and $res.log) { $trail = '；' + (@($res.log) -join '；') }
+        $srcList = @()
+        if ($res -and $res.sources) { $srcList = @($res.sources) }
         Write-AppLog ('下载失败: ' + $err + '；proxy=' + [string]$res.proxy + $trail) 'WARN'
         $script:UpdateState = 'error'
-        Send-UpdateState @{ state = 'error'; detail = $err; hint = 'update.hint.download'; sources = $trail.TrimStart('；') }
+        Send-UpdateState @{ state = 'error'; detail = $err; hint = 'update.hint.download'; sources = $trail.TrimStart('；'); sourceList = $srcList; proxyLabel = [string]$res.proxy }
         return
     }
 

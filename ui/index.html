@@ -8,16 +8,16 @@
 <link rel="stylesheet" href="css/layout.css">
 <link rel="stylesheet" href="css/components.css">
 <link rel="stylesheet" href="css/terminal.css">
-<link rel="stylesheet" href="css/report.css?v=2.2.43">
+<link rel="stylesheet" href="css/report.css?v=2.2.44">
 <link rel="stylesheet" href="css/popup.css">
 <link rel="stylesheet" href="css/updates.css">
 <link rel="stylesheet" href="css/survey.css">
 <!-- 2.1.8：扩展中心相关资源带版本查询，绕开 WebView2 持久 UDF 的旧缓存；后续改这些文件需同步递增查询串。 -->
-<link rel="stylesheet" href="css/extensions.css?v=2.2.43">
-<link rel="stylesheet" href="css/reports.css?v=2.2.43">
+<link rel="stylesheet" href="css/extensions.css?v=2.2.44">
+<link rel="stylesheet" href="css/reports.css?v=2.2.44">
 <link rel="stylesheet" href="css/realtime.css">
-<link rel="stylesheet" href="css/network.css?v=2.2.43">
-<link rel="stylesheet" href="css/netdiag.css?v=2.2.43">
+<link rel="stylesheet" href="css/network.css?v=2.2.44">
+<link rel="stylesheet" href="css/netdiag.css?v=2.2.44">
 </head>
 <body>
 <div class="app" id="app">
@@ -93,7 +93,7 @@
           </svg>
           <span class="nav-label" data-i18n="nav.settings">设置</span>
         </button>
-        <div class="sidebar-version" id="sidebarVersion">v2.2.43</div>
+        <div class="sidebar-version" id="sidebarVersion">v2.2.44</div>
       </div>
     </nav>
   </aside>
@@ -337,7 +337,7 @@
           <div class="setting-block">
             <div class="setting-label">
               <strong>PerfCapture</strong>
-              <small>v2.2.43 · 不修改游戏、不装驱动</small>
+              <small>v2.2.44 · 不修改游戏、不装驱动</small>
             </div>
           </div>
 
@@ -371,6 +371,16 @@
             <div class="upd-progress" id="updProgress" hidden>
               <div class="upd-progress-track"><div class="upd-progress-bar" id="updProgressBar"></div></div>
               <span class="upd-progress-pct" id="updProgressPct">0%</span>
+            </div>
+
+            <!-- 下载诊断（B5）：失败时列出每个候选源的探测/取样结果，可复制诊断信息与下载链接 -->
+            <div class="upd-diag" id="updDiag" hidden>
+              <div class="upd-diag-head">
+                <span class="upd-diag-title" data-i18n="update.diag.title">下载诊断</span>
+                <button type="button" class="upd-diag-btn" id="btnUpdCopyDiag" data-i18n="update.diag.copy">复制诊断信息</button>
+                <button type="button" class="upd-diag-btn" id="btnUpdCopyLink" data-i18n="update.diag.copyLink">复制下载链接</button>
+              </div>
+              <div class="upd-diag-list" id="updDiagList"></div>
             </div>
           </div>
         </section>
@@ -1015,25 +1025,25 @@
 
 <script src="js/util.js"></script>
 <!-- 与 css/extensions.css 同一缓存版本；宿主 Navigate 也带同一查询串。 -->
-<script src="js/i18n.js?v=2.2.43"></script>
+<script src="js/i18n.js?v=2.2.44"></script>
 <script src="js/capture-options.js"></script>
-<script src="js/bridge.js?v=2.2.43"></script>
+<script src="js/bridge.js?v=2.2.44"></script>
 <script src="js/theme.js"></script>
 <script src="js/popup.js"></script>
 <script src="js/capture-help.js"></script>
 <script src="js/terminal.js"></script>
 <script src="js/ui-state.js"></script>
-<script src="js/report.js?v=2.2.43"></script>
+<script src="js/report.js?v=2.2.44"></script>
 <script src="js/updates-data.js"></script>
 <script src="js/updates.js"></script>
 <script src="js/survey-data.js"></script>
 <script src="js/survey.js"></script>
-<script src="js/extensions-data.js?v=2.2.43"></script>
-<script src="js/extensions.js?v=2.2.43"></script>
-<script src="js/realtime.js?v=2.2.43"></script>
-<script src="js/network.js?v=2.2.43"></script>
-<script src="js/netdiag.js?v=2.2.43"></script>
-<script src="js/reports.js?v=2.2.43"></script>
+<script src="js/extensions-data.js?v=2.2.44"></script>
+<script src="js/extensions.js?v=2.2.44"></script>
+<script src="js/realtime.js?v=2.2.44"></script>
+<script src="js/network.js?v=2.2.44"></script>
+<script src="js/netdiag.js?v=2.2.44"></script>
+<script src="js/reports.js?v=2.2.44"></script>
 <script src="js/update.js"></script>
 <script src="js/collapse.js"></script>
 <script src="js/split.js"></script>

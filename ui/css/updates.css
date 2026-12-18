@@ -447,3 +447,47 @@
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+
+/* ---- 下载诊断（B5）：失败时列出每个候选源的探测/取样结果 ---- */
+.upd-diag {
+  margin-top: 0.6rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--tile);
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+.upd-diag[hidden] { display: none; }
+.upd-diag-head {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.35rem;
+}
+.upd-diag-title { font-size: 0.66rem; color: var(--faint); margin-right: auto; }
+.upd-diag-btn {
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  font-family: inherit;
+  font-weight: 400;
+  font-size: 0.66rem;
+  padding: 0.18rem 0.55rem;
+  cursor: pointer;
+}
+.upd-diag-btn:hover { border-color: var(--accent); color: var(--accent); }
+.upd-diag-btn[hidden] { display: none; }
+.upd-diag-list { display: flex; flex-direction: column; gap: 0.2rem; }
+.upd-diag-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  line-height: 1.5;
+}
+.upd-diag-host { color: var(--text); overflow-wrap: anywhere; }
+.upd-diag-meta { color: var(--faint); flex: 0 0 auto; white-space: nowrap; }
+.upd-diag-row.is-chosen .upd-diag-host { color: var(--accent); }

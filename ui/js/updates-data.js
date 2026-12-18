@@ -19,6 +19,14 @@ window.PerfUpdateAreas = ['capture', 'realtime', 'network', 'other'];
 
 window.PerfUpdates = [
   {
+    date: '2026-12-18', version: '2.2.44',
+    title: '更新下载诊断与说明修复',
+    items: [
+      ['install', '下载失败时可在设置页看到每个候选源的连接状态、耗时与实测速度，并可一键复制诊断信息或下载链接，方便自助排查。', 'other'],
+      ['install', '更新公告的摘要现在能正确取到更新记录正文，不再显示“发布 x.y.z”。', 'other']
+    ]
+  },
+  {
     date: '2026-12-18', version: '2.2.43',
     title: '更新资产同池实测竞速',
     items: [

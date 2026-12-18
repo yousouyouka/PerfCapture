@@ -85,11 +85,13 @@
 
     const rates = el('div', 'nt-rates');
     const rRecv = el('div', 'nt-rate nt-rate-recv');
+    rRecv.title = t('net.tipIfRecv', '下行（接收/下载）合计 · 本网卡 · 字节/秒');
     rRecv.appendChild(el('span', 'nt-dir', '↓'));
     const recvV = el('span', 'nt-v', '—');
     rRecv.appendChild(recvV);
     rates.appendChild(rRecv);
     const rSent = el('div', 'nt-rate nt-rate-sent');
+    rSent.title = t('net.tipIfSent', '上行（发送/上传）合计 · 本网卡 · 字节/秒');
     rSent.appendChild(el('span', 'nt-dir', '↑'));
     const sentV = el('span', 'nt-v', '—');
     rSent.appendChild(sentV);
@@ -108,6 +110,7 @@
     card.appendChild(svg);
 
     const totV = el('div', 'nt-totals', '');
+    totV.title = t('net.tipIfTotal', '自计数器重置以来的累计收发 · 本网卡');
     card.appendChild(totV);
 
     row = { card, chip, status, link, recvV, sentV, totV, pathR, pathS };
@@ -197,14 +200,11 @@
     renderIfFilter();
   }
   function paintTotals(rSum, sSum, phys, tR, tS) {
-    const rv = $('netTotalRecv'), sv = $('netTotalSent'), scope = $('netTotalScope');
-    const tv = $('netTotalAcc');
-    if (rv) rv.textContent = fmtRate(rSum == null ? null : rSum);
-    if (sv) sv.textContent = fmtRate(sSum == null ? null : sSum);
+    /* 2.2.30：顶部「下行合计 / 上行合计 / 累计」三格已删（每块网卡卡片内已有），
+       只保留口径标签（移到网卡筛选格）。参数保留是为了不破坏调用方签名。 */
+    const scope = $('netTotalScope');
     if (scope) scope.textContent = t(state.scope === 'all' ? 'net.totalScopeAll' : 'net.totalScope',
       state.scope === 'all' ? '含虚拟接口合计' : '物理接口合计') + (phys ? ' · ' + phys : '');
-    if (tv) tv.textContent = t('net.totalAcc', '本次累计 ↓{r} · ↑{s}')
-      .replace('{r}', fmtTotal(tR == null ? null : tR)).replace('{s}', fmtTotal(tS == null ? null : tS));
   }
 
   function setRunning(on) {
@@ -306,6 +306,14 @@
     if (st === 'failed') return { kind: 'warn', main: t('net.appFailed', '启动失败'), sub: String(m.error || '') };
     if (st === 'paused') return { kind: 'off', main: t('net.appPaused', '采集期间暂停'), sub: t('net.appPausedSub', '采集结束后自动恢复') };
     if (st === 'starting') return { kind: 'off', main: t('net.appStarting', '正在启动…'), sub: '' };
+    /* 2.2.29：代理写盘、宿主只读——数据停超时界面必须提示，不能显示成"正常但空"。
+       只在状态为运行/空闲时判断；>2 分钟无新数据视为陈旧。 */
+    if (m && m.lastSave && (st === 'running' || st === 'idle')) {
+      const age = Date.now() - Date.parse(m.lastSave);
+      if (isFinite(age) && age > 120000) {
+        return { kind: 'warn', main: t('net.appStale', '应用用量数据未更新'), sub: t('net.appStaleSub', '后台累计可能未运行，请检查网络设置') };
+      }
+    }
     return null;
   }
 

@@ -695,12 +695,16 @@ try {
     } catch { return Fail-Stage 'configure' $_.Exception.Message }
 
     # ---- 7. start：只启动刚装的副本；用户预装的同名程序不探测、不复用 ----
+    # verifyKind=file（工具型扩展）：只铺副本、不启动任何进程，运行由调用方按需发起。
+    # 这类扩展没有常驻服务可校验，install 阶段结束即完成。
     Emit 'start' 86
     try {
         Assert-NotCancelled
-        $cmd = Expand-Tmpl ([string]$Spec.processCommand) $tokens
-        $pargs = Expand-Tmpl ([string]$Spec.processArgs) $tokens
-        $startedProc = Start-ProvisionProcess $cmd $pargs $false $false
+        if ([string]$Spec.verifyKind -ne 'file') {
+            $cmd = Expand-Tmpl ([string]$Spec.processCommand) $tokens
+            $pargs = Expand-Tmpl ([string]$Spec.processArgs) $tokens
+            $startedProc = Start-ProvisionProcess $cmd $pargs $false $false
+        }
     } catch { return Fail-Stage 'start' $_.Exception.Message }
 
     # ---- 8. verifyRuntime：读到可用结构才算成功，不把「进程起来了」当「可用了」 ----
@@ -714,7 +718,17 @@ try {
         $hasReader = [bool](Get-Command Get-RtssFrameSnapshot -ErrorAction SilentlyContinue)
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         $verifyKind = if ($Spec.verifyKind) { [string]$Spec.verifyKind } else { 'shm' }
-        if ($verifyKind -eq 'process') {
+        if ($verifyKind -eq 'file') {
+            # 工具型：只校验已铺好的副本存在（进程由用户在需要时拉，不在这里启动）
+            $exePath = Expand-Tmpl ([string]$Spec.processCommand) $tokens
+            if ($exePath -and (Test-Path -LiteralPath $exePath)) {
+                $ready = $true
+                $diagFacts['runtime'] = 'toolPresent'
+            } else {
+                $diagFacts['runtime'] = 'toolMissing:' + $exePath
+                return Fail-Step 'installerMissing' ('副本缺失：' + $exePath) $true
+            }
+        } elseif ($verifyKind -eq 'process') {
             # 展示型外部工具（TrafficMonitor）：没有共享内存可读，只校验「自己拉的进程还活着 +
             # 已安装副本的可执行文件存在」。不把「随便有个同名进程」当成功。
             $exePath = Expand-Tmpl ([string]$Spec.processCommand) $tokens
@@ -763,7 +777,7 @@ try {
             $diagFacts['runtime'] = $facts
             return Fail-Step 'shmNotReady' ('等待共享内存超时 ' + $Spec.verifyTimeoutMs + 'ms；' + $facts) $true
         }
-        if ($verifyKind -ne 'process') { $diagFacts['runtime'] = Get-ShmFacts $lastReason }
+        if ($verifyKind -eq 'shm') { $diagFacts['runtime'] = Get-ShmFacts $lastReason }
     } catch { return Fail-Stage 'verifyRuntime' $_.Exception.Message }
 
     # 成功：清解包中间产物，保留目标目录、已验证缓存与已启动进程。
@@ -771,7 +785,8 @@ try {
     Emit 'done' 100
     return [pscustomobject]@{
         ok = $true; reason = ''; detail = ''
-        pid = [int]$startedProc.Id; installedPath = $targetDir
+        # 工具型（verifyKind=file）不持有常驻进程，pid 如实给 0，不当成「已启动」
+        pid = $(if ($startedProc) { [int]$startedProc.Id } else { 0 }); installedPath = $targetDir
         version = [string]$Spec.version; rolledBack = $false; diagPath = ''
     }
 } catch {
@@ -841,8 +856,9 @@ function New-ExtensionProvisionSpec {
 
     # 配置静态自检：在发命令前拦住「字段存在但为空」这类确定性故障。
     # processArgs / installArgs / installerSha256 留空是合法的，不在此处填假参数。
-    # shmName 只给共享内存型用；process 校验的展示型扩展没有共享内存对象
-    $needs = if ($spec.verifyKind -eq 'process') { @('sha256', 'installerRelative', 'processCommand') }
+    # shmName 只给共享内存型用；process 校验的展示型扩展没有共享内存对象；
+    # file 校验的工具型扩展（iperf3）不启动进程，只校验副本存在，无需 shmName。
+    $needs = if ($spec.verifyKind -eq 'file' -or $spec.verifyKind -eq 'process') { @('sha256', 'installerRelative', 'processCommand') }
              else { @('sha256', 'installerRelative', 'processCommand', 'shmName') }
     foreach ($need in $needs) {
         if (-not $spec[$need]) { throw ('packageInvalid:' + $need) }
@@ -851,7 +867,7 @@ function New-ExtensionProvisionSpec {
     if ($spec.sha256 -notmatch '^[0-9A-Fa-f]{64}$') { throw 'packageInvalid:sha256Format' }
     if ($spec.installerSha256 -and $spec.installerSha256 -notmatch '^[0-9A-Fa-f]{64}$') { throw 'packageInvalid:installerSha256Format' }
     if ($spec.installerKind -notin @('nsis', 'inno', 'msi', 'script', 'portable')) { throw 'packageInvalid:installerKind' }
-    if ($spec.verifyKind -notin @('shm', 'process')) { throw 'packageInvalid:verifyKind' }
+    if ($spec.verifyKind -notin @('shm', 'process', 'file')) { throw 'packageInvalid:verifyKind' }
     if ($spec.timeoutSec -lt 1 -or $spec.timeoutSec -gt 600) { throw 'packageInvalid:timeoutSec' }
     if ($spec.connectTimeoutSec -lt 1 -or $spec.connectTimeoutSec -gt 120) { throw 'packageInvalid:connectTimeoutSec' }
     if ($spec.readTimeoutSec -lt 5 -or $spec.readTimeoutSec -gt 300) { throw 'packageInvalid:readTimeoutSec' }
@@ -974,16 +990,21 @@ function Complete-ExtensionProvision {
     }
 
     $procId = [int]$Result.pid
-    $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
+    $entry = Get-ExtensionEntry $id
+    $proc = if ($procId -gt 0) { Get-Process -Id $procId -ErrorAction SilentlyContinue } else { $null }
     if ($proc) { $script:ExtProcesses[$id] = $proc }
-    $script:ExtIpc[$id] = @{ startedAt = (Get-Date); pid = $procId; mode = 'managed-shm'; shmName = (Get-ExtensionEntry $id).shmName }
+    # 工具型扩展（verifyKind=file）不常驻：没有进程就没有 IPC，如实不写占位。
+    if ($procId -gt 0) {
+        $script:ExtIpc[$id] = @{ startedAt = (Get-Date); pid = $procId; mode = 'managed-shm'; shmName = if ($entry) { [string]$entry.shmName } else { '' } }
+    }
 
     $fields = @{
-        autoStart        = $true
+        # 只有真的持有常驻进程才叫「随软件自启」；工具型给 false，避免启动时去拉起一个不该常驻的进程
+        autoStart        = ($procId -gt 0)
         installedPath    = [string]$Result.installedPath
         installedVersion = [string]$Result.version
         installPid       = $procId
-        startedByUs      = $true
+        startedByUs      = ($procId -gt 0)
         lastProvision    = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
         lastNote         = ''
     }
@@ -994,11 +1015,14 @@ function Complete-ExtensionProvision {
 
     if ($Ctx.Mode -ne 'install') {
         Set-ExtensionPersistState $id 'enabled' '' $fields
-        # 只有数据源真的切过去了才算「已接管」；否则如实记警告，不写一句假的成功日志。
-        if (Set-FpsSource $id) {
-            Write-AppLog ('扩展已启用并接管数据源: ' + $id)
-        } else {
-            Write-AppLog ('扩展已启用但数据源未切换: ' + $id + '（原因见上一条）') 'WARN'
+        # 只有 datasource 类才切帧数据源：展示型 / 工具型扩展不产帧数据，
+        # 误切会让 PresentMon 被停掉、报告失去 FPS（2.2.14 修过一次，这里补上供应成功路径）。
+        if ($entry -and [string]$entry.category -eq 'datasource') {
+            if (Set-FpsSource $id) {
+                Write-AppLog ('扩展已启用并接管数据源: ' + $id)
+            } else {
+                Write-AppLog ('扩展已启用但数据源未切换: ' + $id + '（原因见上一条）') 'WARN'
+            }
         }
     }
     Send-ExtensionList

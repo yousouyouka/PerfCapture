@@ -48,6 +48,23 @@ window.PerfExtensions = [
     status: 'notInstalled'
   },
   {
+    id: 'iperf3-tool',
+    name: 'iperf3 网络压测（工具）',
+    desc: '只在你在网络诊断里点开始压测时运行，不常驻、不自启；对端需自备 iperf3 服务端。关闭即结束本软件启动的进程，对端地址不落盘。',
+    category: 'display',
+    metrics: ['网络吞吐压测（TCP/UDP）'],
+    depends: '由扩展中心下载 iperf3 3.1.3 便携包（SHA-256 校验），无需管理员',
+    size: '约 1.4 MB（解包约 4 MB）',
+    permission: '不需要管理员；关闭即结束本软件启动的进程；对端地址不落盘',
+    platform: 'Windows · x64',
+    cost: '低（只在手动压测时运行）',
+    source: 'iperf3 3.1.3 社区 Windows 构建（iperf.fr，基于 Cygwin）；iperf3 本体 BSD-3-Clause，Cygwin 运行库 GPL',
+    version: '1.0.0',
+    available: true,
+    managed: true,
+    status: 'notInstalled'
+  },
+  {
     id: 'cpu-sensor',
     name: 'CPU 温度（厂商固件通道）',
     desc: '读取主板/EC 固件通过 ACPI-WMI 暴露的只读温度接口。内置能力：无需安装、不捆绑驱动；目前支持联想机型，其它品牌如实显示暂不可用。',

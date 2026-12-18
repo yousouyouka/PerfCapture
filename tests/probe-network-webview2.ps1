@@ -33,7 +33,8 @@ $form.Size = New-Object System.Drawing.Size(1240, 800)
 $wv = New-Object Microsoft.Web.WebView2.WinForms.WebView2
 $wv.Dock = [System.Windows.Forms.DockStyle]::Fill
 $form.Controls.Add($wv)
-$env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $work 'profile'
+$udf = Join-Path $work 'profile'
+$env:WEBVIEW2_USER_DATA_FOLDER = $udf
 
 # 宿主收到的 UI 消息计数（进页面应自动发 netStart）
 $script:UiMsgs = New-Object System.Collections.ArrayList
@@ -62,7 +63,10 @@ function Exec([string]$Js, [int]$TimeoutMs = 8000) {
 
 try {
     $form.Show()
-    $t = $wv.EnsureCoreWebView2Async($null)
+    $envTask = [Microsoft.Web.WebView2.Core.CoreWebView2Environment]::CreateAsync($null, $udf, $null)
+    if (-not (Await-Task $envTask 30000)) { throw 'WebView2 环境初始化超时' }
+    $coreEnv = $envTask.GetAwaiter().GetResult()
+    $t = $wv.EnsureCoreWebView2Async($coreEnv)
     if (-not (Await-Task $t 30000)) { Bad 'WebView2 初始化超时'; $form.Dispose(); exit 1 }
     [void]$t.GetAwaiter().GetResult()
     Ok 'WebView2 offscreen 初始化成功'
@@ -153,8 +157,11 @@ $r3 = Exec @"
     recvPathD: recvLine ? recvLine.getAttribute('d') : '',
     sentPathD: sentLine ? sentLine.getAttribute('d') : '',
     recvStroke: cs(recvLine, 'stroke'),
-    totalRecv: document.getElementById('netTotalRecv').textContent,
-    totalSent: document.getElementById('netTotalSent').textContent,
+    /* 2.2.30：顶部合计三格已删，改为断言其不存在 */
+    oldTotalRecvGone: !document.getElementById('netTotalRecv'),
+    oldTotalSentGone: !document.getElementById('netTotalSent'),
+    todayKept: !!document.getElementById('netToday'),
+    rangeKept: !!document.getElementById('netRange'),
     stateAttr: document.getElementById('netState').dataset.state,
     chipFont: cs(document.querySelector('.nt-chip'), 'font-size')
   });
@@ -167,7 +174,8 @@ Assert ($r3.recvText -eq '1.5 MB/s') '下行速率格式化正确（1546000 → 
 Assert ($r3.recvPathD -and $r3.recvPathD.Length -gt 10) '下行曲线 path 已真实绘制'
 Assert ($r3.sentPathD -and $r3.sentPathD.Length -gt 10) '上行曲线 path 已真实绘制'
 Assert ($r3.recvStroke -match '^\s*(rgb|rgba|hsl|#)') "曲线颜色来自 tokens（实际 $($r3.recvStroke)）"
-Assert ($r3.totalRecv -ne '—' -and $r3.totalRecv.Length -gt 0) '顶部下行合计有值（实际 ' + $r3.totalRecv + '）'
+Assert ($r3.oldTotalRecvGone -and $r3.oldTotalSentGone) '顶部下行/上行合计格已删除'
+Assert ($r3.todayKept -and $r3.rangeKept) '今日 / 区间格保留'
 Assert ($r3.stateAttr -eq 'on') '状态徽标为采样中'
 Assert ($r3.chipFont -ne '' -and [double]($r3.chipFont -replace '[a-z]', '') -gt 0 -and [double]($r3.chipFont -replace '[a-z]', '') -lt 12) '徽标字号落在小字规范内（实际 ' + $r3.chipFont + '）'
 Assert ($r3.totalsText -match '1048576|1\.0 MB') '每卡累计行含计数器总量（实际 ' + $r3.totalsText + '）'
@@ -222,17 +230,18 @@ $rScope = Exec @"
     { ifIndex: 5, name: 'W', kind: 'wifi', status: 'Up', recvBps: 1000, sentBps: 0, recvTotal: 0, sentTotal: 0 },
     { ifIndex: 12, name: 'V', kind: 'virtual', status: 'Up', recvBps: 1000, sentBps: 0, recvTotal: 0, sentTotal: 0 }
   ] } });
-  var before = document.getElementById('netTotalRecv').textContent;
+  var before = (document.getElementById('netTotalScope')||{}).textContent || '';
   if (el) { el.value = 'all'; window.PerfNetwork.setScope('all'); }
-  var after = document.getElementById('netTotalRecv').textContent;
-  var label = (document.getElementById('netTotalScope')||{}).textContent || '';
+  var after = (document.getElementById('netTotalScope')||{}).textContent || '';
+  var cardRecv = document.querySelector('.nt-rate-recv .nt-v').textContent;
   if (el) { el.value = 'physical'; window.PerfNetwork.setScope('physical'); }
-  return JSON.stringify({ exists: !!el, def: el ? el.value : '', before: before, after: after, label: label,
-    options: el ? el.options.length : 0 });
+  return JSON.stringify({ exists: !!el, def: el ? el.value : '', before: before, after: after,
+    cardRecv: cardRecv, label: after, options: el ? el.options.length : 0 });
 })()
 "@
 Assert ($rScope.exists -eq $true -and $rScope.options -eq 2) '网络设置卡有合计口径选择框（两个选项）'
-Assert ($rScope.before -ne $rScope.after) "切换口径后合计数字实时变化" "切换口径后合计未变化（$($rScope.before) → $($rScope.after)）"
+Assert ($rScope.before -ne $rScope.after) "切换口径后口径标签实时变化（$($rScope.before) → $($rScope.after)）" "切换口径后标签未变化（$($rScope.before) → $($rScope.after)）"
+Assert ($rScope.cardRecv -eq '1000 B/s') "切口径不改每卡速率（实际 $($rScope.cardRecv)）" "每卡速率被口径切换改动：$($rScope.cardRecv)"
 Assert ($rScope.label -match '含虚拟|Including|仮想') '合计口径标签随开关本地化更新'
 
 # ---- 5. 第二轮验收三条：热键搬家 / 告警卡位置与排版（2.2.1） ----
@@ -308,7 +317,6 @@ $r8 = Exec @"
   PerfNetwork.applyConnFilters('','','');
   var q5 = document.querySelectorAll('#netConnBody tr').length;
   var d = document.getElementById('netCaliber');
-  d.classList.remove('is-collapsed');   /* 2.2.27：从 <details> 改为 .card 折叠 */
   var rows = d.querySelectorAll('tbody tr').length;
   var badges = d.querySelectorAll('.nt-src').length;
   var totalBadges = document.querySelectorAll('.net-total-cell .nt-src').length;
@@ -324,8 +332,7 @@ $r8 = Exec @"
     ph: ph,
     thCount: ths.length, thList: ths.join('|'),
     ifA: ifA ? ifA.textContent : '', ifAKind: ifA ? (ifA.dataset.kind || '') : '',
-    ifB: ifB ? ifB.textContent : '',
-    openH: d.getBoundingClientRect().height
+    ifB: ifB ? ifB.textContent : ''
   });
 })()
 "@
@@ -337,9 +344,13 @@ Assert ($r8.hint -match '0\s*/\s*(共\s*)?2') "筛选计数显示 0 / 2（实际
 Assert ($r8.q5 -eq 2) '清空筛选恢复全部 2 行'
 Assert ($r8.rows -eq 4) '口径表 L1–L4 共 4 行（实际 ' + $r8.rows + '）'
 Assert ($r8.badges -ge 4) '口径表每层都有来源角标'
-Assert ($r8.totalBadges -eq 6) '汇总六个数字/筛选旁都有 L1 角标（实际 ' + $r8.totalBadges + '）'
+Assert ($r8.totalBadges -eq 3) '汇总三格旁都有 L1 角标（2.2.32 起顶部只剩今日/区间/筛选，实际 ' + $r8.totalBadges + '）'
 Assert ($r8.ph -ne '' -and $r8.ph -notmatch 'net\.') '搜索框占位文案已渲染（不是 key）'
-Assert ([double]$r8.openH -gt 80) '展开后口径表有实际高度（实际 ' + $r8.openH + '）'
+# 2.2.32：口径表改为 .card 折叠（右侧箭头 + grid 动画），展开后测实际高度
+$null = Exec "document.querySelector('#netCaliber .card-toggle').click(); true"
+Pump 400
+$r8b = Exec "(function(){ var c=document.getElementById('netCaliber'); var t=c.querySelector('.card-toggle'); return JSON.stringify({ openH:c.getBoundingClientRect().height, aria:t.getAttribute('aria-expanded'), grid:getComputedStyle(c.querySelector('.card-body')).gridTemplateRows }); })()"
+Assert ($r8b.aria -eq 'true' -and [double]$r8b.openH -gt 80) "展开后口径表有实际高度（实际 $($r8b.openH)px / aria=$($r8b.aria)）"
 Assert ($r8.thCount -eq 6 -and $r8.thList -match '本机网卡') "连接表新增「本机网卡」列（实际 '$($r8.thList)'）"
 Assert ($r8.ifA -eq 'WLAN' -and $r8.ifAKind -eq 'wifi') "有归因的连接显示接口名与种类（实际 '$($r8.ifA)' / '$($r8.ifAKind)'）"
 Assert ($r8.ifB -eq '—') "无法归因的连接显示 —（实际 '$($r8.ifB)'）"
@@ -613,26 +624,10 @@ Assert ($r21.subBefore -match '全部接口') "默认副标题为全部接口（
 Assert $sentIf '选择接口后发送 netIfFilter 保存命令' '没有收到 netIfFilter 命令'
 Assert ($r21.subAfter -eq $r21.subBefore) '界面不做乐观更新（等宿主回传生效值）'
 
-# ---- 13. 2.2.25：应用用量卡（KNET 自测）状态与区间 ----
+# ---- 13. 2.2.25/2.2.26：应用用量卡（随后台累计常驻，无独立开关）----
 $r22 = Exec @"
 (function(){
-  handleMessage({ type:'netAppUsage', enabled:false, state:'off', error:'', lost:0, ranges:{} });
-  return JSON.stringify({
-    chk: document.getElementById('chkNetAppUsage').checked,
-    main: document.getElementById('netAppEmptyMain').textContent,
-    rows: document.getElementById('netAppList').children.length,
-    total: document.getElementById('netAppTotal').textContent,
-    src: (document.querySelector('.net-app .nt-src') || {}).textContent || ''
-  });
-})()
-"@
-Assert ($r22.chk -eq $false) '未开启时复选框为未勾选'
-Assert ($r22.main -match '未开启') "未开启时显示引导文案（实际 '$($r22.main)'）"
-Assert ($r22.rows -eq 0 -and $r22.total -eq '—') '未开启时不显示排行与数字'
-Assert ($r22.src -match '本程序') "来源徽标标为本程序（实际 '$($r22.src)'）"
-
-$r23 = Exec @"
-(function(){
+  var hasChk = !!document.getElementById('chkNetAppUsage');
   handleMessage({ type:'netAppUsage', enabled:true, state:'running', error:'', lost:0, ranges:{
     today:{ total:3150, other:0, top:[{name:'a.exe',r:3000,s:150,total:3150},{name:'b.exe',r:50,s:10,total:60}] },
     d7:{ total:9999, other:123, top:[{name:'c.exe',r:9000,s:999,total:9999}] },
@@ -644,22 +639,23 @@ $r23 = Exec @"
   document.querySelector('#netAppRange [data-range="d7"]').click();
   var t7 = document.getElementById('netAppTotal').textContent;
   var rows7 = document.getElementById('netAppList').children.length;
-  var otherRow = document.querySelector('#netAppList .is-other .nt-app-name');
-  return JSON.stringify({ chk: document.getElementById('chkNetAppUsage').checked, t0:t0, rows0:rows0, width:w,
-    t7:t7, rows7:rows7, other: otherRow ? otherRow.textContent : '',
-    emptyHidden: document.getElementById('netAppEmpty').hidden,
-    state: document.getElementById('netAppState').textContent });
+  var other = document.querySelector('#netAppList .is-other .nt-app-name');
+  var hint = (document.querySelector('.net-app .nt-hint') || {}).textContent || '';
+  return JSON.stringify({ hasChk: hasChk, t0:t0, rows0:rows0, width:w, t7:t7, rows7:rows7,
+    other: other ? other.textContent : '', emptyHidden: document.getElementById('netAppEmpty').hidden,
+    state: document.getElementById('netAppState').textContent, hint: hint });
 })()
 "@
-Assert ($r23.chk -eq $true) '宿主回传 enabled=true 时复选框跟随勾选'
-Assert ($r23.rows0 -eq 2) "今日排行渲染 2 行（实际 $($r23.rows0)）"
-Assert ($r23.width -match '%') "占比条宽度已设置（实际 '$($r23.width)'）"
-Assert ($r23.t0 -ne '—' -and $r23.t7 -ne '—' -and $r23.t0 -ne $r23.t7) '切换区间后合计重新计算'
-Assert ($r23.rows7 -eq 2 -and $r23.other -match '其他') '近 7 天包含「其他」聚合行'
-Assert ($r23.emptyHidden -eq $true) '有数据时空状态隐藏'
-Assert ($r23.state -match '本程序') '状态行标注来源与口径'
+Assert (-not $r22.hasChk) '应用用量无独立开关（2.2.26 起随后台累计常驻）'
+Assert ($r22.hint -match '常驻') "卡片说明标注随后台累计常驻（实际 '$($r22.hint)'）"
+Assert ($r22.rows0 -eq 2) "今日排行渲染 2 行（实际 $($r22.rows0)）"
+Assert ($r22.width -match '%') "占比条宽度已设置（实际 '$($r22.width)'）"
+Assert ($r22.t0 -ne '—' -and $r22.t7 -ne '—' -and $r22.t0 -ne $r22.t7) '切换区间后合计重新计算'
+Assert ($r22.rows7 -eq 2 -and $r22.other -match '其他') '近 7 天包含「其他」聚合行'
+Assert ($r22.emptyHidden -eq $true) '有数据时空状态隐藏'
+Assert ($r22.state -match '本程序') '状态行标注来源与口径'
 
-$r24 = Exec @"
+$r23 = Exec @"
 (function(){
   handleMessage({ type:'netAppUsage', enabled:true, state:'paused', error:'', lost:0, ranges:{} });
   var paused = document.getElementById('netAppEmptyMain').textContent;
@@ -668,13 +664,343 @@ $r24 = Exec @"
   return JSON.stringify({ paused: paused, admin: admin });
 })()
 "@
-Assert ($r24.paused -match '暂停') "采集期间显示暂停（实际 '$($r24.paused)'）"
-Assert ($r24.admin -match '管理员') "未提权显示需要管理员（实际 '$($r24.admin)'）"
+Assert ($r23.paused -match '暂停') "采集期间显示暂停（实际 '$($r23.paused)'）"
+Assert ($r23.admin -match '管理员') "未提权显示需要管理员（实际 '$($r23.admin)'）"
 
-$null = Exec "document.getElementById('chkNetAppUsage').click(); true"
+# ---- 14. 2.2.33：网络诊断卡（折叠计算样式 + 真 WebView2 渲染）----
+$r30 = Exec @"
+(function(){
+  var card = document.querySelector('.netdiag-card');
+  var toggle = card ? card.querySelector('.card-toggle') : null;
+  var body = card ? card.querySelector('.card-body') : null;
+  return JSON.stringify({
+    exists: !!card,
+    collapse: card ? card.getAttribute('data-collapse') : '',
+    aria: toggle ? toggle.getAttribute('aria-expanded') : '',
+    grid: body ? getComputedStyle(body).gridTemplateRows : '',
+    h0: card ? card.getBoundingClientRect().height : 0
+  });
+})()
+"@
+Assert ($r30.exists) '网络诊断卡存在'
+Assert ($r30.collapse -eq 'netDiag') '诊断卡 data-collapse=netDiag'
+Assert ($r30.aria -eq 'false') '诊断卡默认收起（aria-expanded=false）'
+Assert ($r30.grid -match '^0') "收起时计算样式 grid-template-rows 为 0（实际 '$($r30.grid)'，不是只靠 hidden）"
+
+$null = Exec "document.querySelector('.netdiag-card .card-toggle').click(); true"
+Pump 400
+$r31 = Exec @"
+(function(){
+  var card = document.querySelector('.netdiag-card');
+  var toggle = card.querySelector('.card-toggle');
+  var h1 = card.getBoundingClientRect().height;
+  handleMessage({ type:'netDiag', at:'2026-12-09 12:00:00', state:'partial',
+    missing:['retrans','qosDropped'], window:{ points:300, seconds:300 },
+    ifs:[
+      { ifIndex:5, name:'WLAN', kind:'wifi', status:'Up', mtu:1500, linkSpeedBps:573500000,
+        utilPct:86.5, utilPeak:90.2, utilAvg:41.0, over70:12, over85:3,
+        recvBps:70000000, sentBps:1000000, recvDiscard:4, sentDiscard:null, recvErr:0, sentErr:2 },
+      { ifIndex:9, name:'以太网', kind:'ethernet', status:'Down', mtu:null, linkSpeedBps:0,
+        utilPct:null, utilPeak:null, utilAvg:null, over70:null, over85:null,
+        recvBps:null, sentBps:null, recvDiscard:null, sentDiscard:null, recvErr:null, sentErr:null }
+    ],
+    host:{ retransRate:1.2, tcpTimeoutsDelta:4, tcpTimeoutsTotal:948, lossRecoveryDelta:null,
+           dupSegDelta:10, closedWinDelta:0, outsideWinDelta:null,
+           dpcPerCpu:[{cpu:2,value:120.5}], interruptsPerCpu:[], qosDropped:null } });
+  var txt = document.getElementById('netDiagBody').textContent;
+  var crit = document.querySelectorAll('#netDiagBody .is-crit').length;
+  var strips = document.querySelectorAll('#netDiagBody .ntd-strip');
+  var cells = strips.length ? strips[0].children.length : 0;
+  var utilEl = document.querySelector('#netDiagBody .ntd-util-big');
+  return JSON.stringify({ h1:h1, aria:toggle.getAttribute('aria-expanded'), txt:txt, crit:crit,
+    strips:strips.length, cells:cells, color: utilEl ? getComputedStyle(utilEl).color : '' });
+})()
+"@
+Assert ($r31.aria -eq 'true' -and [double]$r31.h1 -gt [double]$r30.h0) "点箭头后诊断卡展开（高度 $($r30.h0) → $($r31.h1)）"
+Assert ($r31.txt -match 'WLAN' -and $r31.txt -match '86.5%') '利用率与网卡名已渲染'
+Assert ($r31.txt -match '已断开') '断开网卡显示「已断开」'
+Assert ($r31.txt -match '—') '缺字段显示「—」'
+Assert ($r31.txt -match '重传率待采样' -and $r31.txt -match '无 QoS 策略命中') 'missing 原因码映射为文案'
+Assert ($r31.crit -ge 1) '85%+ 出现 is-crit 高亮'
+Assert ($r31.strips -ge 1 -and $r31.cells -eq 60) "时间轴条带 60 格（实际 $($r31.cells)）"
+Assert ($r31.color -match 'rgb') "数值色值来自 tokens（实际 '$($r31.color)'）"
+
+# ---- 15. 2.2.35 · P2：系统工具条（真 WebView2） ----
+$r32 = Exec @"
+(function(){
+  var sel = document.getElementById('netDiagToolSel');
+  var inp = document.getElementById('netDiagToolTarget');
+  var out = document.getElementById('netDiagToolOut');
+  var opts = sel ? sel.options.length : 0;
+  var aria = out ? out.getAttribute('aria-live') : '';
+  var initial = out ? out.textContent : '';
+  var wlanDisables = null;
+  if (sel) {
+    sel.value = 'wlan'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+    wlanDisables = inp ? inp.disabled : null;
+    sel.value = 'tracert'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  return JSON.stringify({ hasSel: !!sel, opts: opts, aria: aria, initial: initial,
+    wlanDisables: wlanDisables, tracertEnables: inp ? !inp.disabled : null });
+})()
+"@
+Assert ($r32.hasSel -and $r32.opts -eq 5) "工具下拉 5 项（实际 $($r32.opts)）"
+Assert ($r32.aria -eq 'polite') '结果区 aria-live=polite'
+Assert ($r32.initial -ne '') '工具区有初始提示（不是空白）'
+Assert ($r32.wlanDisables -eq $true -and $r32.tracertEnables -eq $true) '选无线禁用目标框，切回恢复'
+
+$r33 = Exec @"
+(function(){
+  handleMessage({ type:'netDiagTool', kind:'tracert', target:'8.8.8.8', state:'ok', errorCode:'', rows:[
+    { hop:1, rtt:[1,1,1], addr:'192.168.1.1', timeout:false, jump:false },
+    { hop:2, rtt:[60,59,61], addr:'203.0.113.9', timeout:false, jump:true }
+  ]});
+  var out = document.getElementById('netDiagToolOut');
+  return JSON.stringify({ txt: out.textContent, jumps: out.querySelectorAll('.is-jump').length,
+    stopHidden: document.getElementById('netDiagToolStop').hidden });
+})()
+"@
+Assert ($r33.txt -match '192\.168\.1\.1' -and $r33.txt -match '203\.0\.113\.9') '逐跳结果渲染地址'
+Assert ($r33.jumps -ge 1 -and $r33.txt -match '50ms') '跳升行高亮 + 提示'
+Assert ($r33.stopHidden -eq $true) '结果到达后停止按钮隐藏'
+
+$r34 = Exec @"
+(function(){
+  handleMessage({ type:'netDiagTool', kind:'wlan', target:'', state:'ok', errorCode:'', note:'', rows:[
+    { key:'ssid', value:'MyWiFi' }, { key:'signal', value:'82%' }
+  ]});
+  var wlanTxt = document.getElementById('netDiagToolOut').textContent;
+  handleMessage({ type:'netDiagTool', kind:'pmtu', target:'8.8.8.8', state:'ok', errorCode:'', note:'capped', summary:{ mtu:1500 }, rows:[{size:1500,ok:true}] });
+  var pmtuTxt = document.getElementById('netDiagToolOut').textContent;
+  return JSON.stringify({ wlanTxt: wlanTxt, pmtuTxt: pmtuTxt });
+})()
+"@
+Assert ($r34.wlanTxt -match 'MyWiFi' -and $r34.wlanTxt -match 'SSID') '无线质量渲染 SSID'
+Assert ($r34.pmtuTxt -match '1500 B') '路径 MTU 渲染'
+
+# ---- 16. 2.2.36 · P3：连接级深度诊断（真 WebView2） ----
+$r36 = Exec @"
+(function(){
+  var box = document.getElementById('netDiagDeep');
+  var start = document.getElementById('netDiagDeepStart');
+  var stop = document.getElementById('netDiagDeepStop');
+  var st = document.getElementById('netDiagDeepState');
+  var table = document.getElementById('netDiagDeepTable');
+  return JSON.stringify({
+    exists: !!box,
+    hasStart: !!start, hasStop: !!stop,
+    stopDisplay: stop ? getComputedStyle(stop).display : '',
+    state: st ? st.textContent : '',
+    aria: table ? table.getAttribute('aria-live') : '',
+    note: box ? box.querySelector('.ntd-tool-note').textContent : ''
+  });
+})()
+"@
+Assert ($r36.exists -eq $true) '深度诊断块存在于网络诊断卡内'
+Assert ($r36.hasStart -eq $true -and $r36.stopDisplay -eq 'none') "初始只有「开始」可见（停止 display=$($r36.stopDisplay)）"
+Assert ($r36.state -ne '' -and $r36.state -notmatch '^netdiag\.') "深度诊断初始状态已本地化（实际 '$($r36.state)'）"
+Assert ($r36.aria -eq 'polite') '深度表 aria-live=polite'
+Assert ($r36.note -match '不落盘' -and $r36.note -match '自启用起') '口径提示写明不落盘 + 自启用起'
+
+$sentBeforeDeep = ($script:UiMsgs | Where-Object { $_ -match 'netDiagEStats' }).Count
+$null = Exec "document.getElementById('netDiagDeepStart').click(); true"
+Pump 300
+$sentAfterDeep = ($script:UiMsgs | Where-Object { $_ -match 'netDiagEStats' }).Count
+Assert ($sentAfterDeep -gt $sentBeforeDeep) '点「开始深度诊断」已把 netDiagEStats 命令发给宿主'
+
+$r37 = Exec @"
+(function(){
+  handleMessage({ type:'netDiagEStats', active:true, state:'active', errorCode:'', since:'2026-12-12 10:00:00',
+    flows:[
+      { pid:1234, name:'chrome.exe', local:'10.0.0.2:51000', remote:'203.0.113.5:443',
+        cwnd:65536, ssthresh:262144, rwnd:0, zeroWin:true, rtt:21.5, dupAck:3, reorder:0,
+        bytesIn:1048576, bytesOut:4096 },
+      { pid:5678, name:'game.exe', local:'10.0.0.2:51001', remote:'203.0.113.6:443',
+        cwnd:null, ssthresh:null, rwnd:null, zeroWin:null, rtt:null, dupAck:null, reorder:null,
+        bytesIn:null, bytesOut:null }
+    ] });
+  var st = document.getElementById('netDiagDeepState');
+  var table = document.getElementById('netDiagDeepTable');
+  var rows = table.querySelectorAll('.ntd-deep-row');
+  var zero = table.querySelector('.is-zero');
+  var zeroColor = zero ? getComputedStyle(zero).borderBottomColor : '';
+  return JSON.stringify({
+    state: st.textContent, stateCls: st.className,
+    stopDisplay: getComputedStyle(document.getElementById('netDiagDeepStop')).display,
+    startDisabled: document.getElementById('netDiagDeepStart').disabled,
+    rows: rows.length,
+    txt: table.textContent,
+    zeroColor: zeroColor,
+    cells: rows.length > 1 ? rows[1].children.length : 0
+  });
+})()
+"@
+Assert ($r37.state -match '2026-12-12 10:00:00' -and $r37.state -match '自启用起') "active 状态带 since（实际 '$($r37.state)'）"
+Assert ($r37.stateCls -match 'is-ok' -and $r37.stopDisplay -ne 'none' -and $r37.startDisabled -eq $true) 'active：状态 is-ok、停止可见、开始禁用'
+Assert ($r37.rows -eq 3 -and $r37.cells -eq 9) "深度表 = 表头 + 2 行 × 9 列（行 $($r37.rows) / 列 $($r37.cells)）"
+Assert ($r37.txt -match 'chrome\.exe' -and $r37.txt -match '203\.0\.113\.5:443') '连接渲染进程名与本地→远端'
+Assert ($r37.txt -match '64\.0 KB' -and $r37.txt -match '21\.5 ms') 'cwnd 与 RTT 渲染'
+Assert ($r37.txt -match '1\.0 MB') '自启用起收发字节渲染'
+Assert ($r37.zeroColor -match 'rgb') "零窗口行高亮取 tokens 色值（实际 '$($r37.zeroColor)'）"
+
+$r38 = Exec @"
+(function(){
+  handleMessage({ type:'netDiagEStats', active:false, state:'fail', errorCode:'notElevated', since:'', flows:[] });
+  var st = document.getElementById('netDiagDeepState');
+  return JSON.stringify({ state: st.textContent, cls: st.className,
+    rows: document.getElementById('netDiagDeepTable').children.length,
+    stopDisplay: getComputedStyle(document.getElementById('netDiagDeepStop')).display });
+})()
+"@
+Assert ($r38.state -match '管理员') "未提权如实提示需要管理员（实际 '$($r38.state)'）"
+Assert ($r38.cls -match 'is-bad' -and $r38.rows -eq 0 -and $r38.stopDisplay -eq 'none') 'fail：is-bad、清空表格、隐藏停止'
+
+# 卡片收起 = 逐连接 disable（同一套纪律，避免后台残留）
+$null = Exec @"
+(function(){
+  handleMessage({ type:'netDiagEStats', active:true, state:'active', errorCode:'', since:'2026-12-12 10:00:00', flows:[] });
+  return true;
+})()
+"@
+$stopBeforeCollapse = ($script:UiMsgs | Where-Object { $_ -match 'netDiagEStats' -and $_ -match 'stop' }).Count
+$null = Exec "document.querySelector('.netdiag-card .card-toggle').click(); true"
+Pump 400
+$stopAfterCollapse = ($script:UiMsgs | Where-Object { $_ -match 'netDiagEStats' -and $_ -match 'stop' }).Count
+Assert ($stopAfterCollapse -gt $stopBeforeCollapse) '收起诊断卡时向宿主发送 netDiagEStats/stop（逐连接禁用）'
+
+# ---- 17. 2.2.37 · P4：iperf3 压测区 + 诊断向导（真 WebView2） ----
+# 上一节把卡片收起了：先展开回来，保证块内控件是有实际高度的（不是只存在于 DOM）
+$null = Exec "(function(){var c=document.querySelector('.netdiag-card');var t=c.querySelector('.card-toggle');if(t.getAttribute('aria-expanded')==='false')t.click();return true;})()"
+Pump 400
+$r39 = Exec @"
+(function(){
+  var box = document.getElementById('netDiagIperf');
+  var run = document.getElementById('netDiagIperfRun');
+  var stop = document.getElementById('netDiagIperfStop');
+  var tgt = document.getElementById('netDiagIperfTarget');
+  var st = document.getElementById('netDiagIperfState');
+  var out = document.getElementById('netDiagIperfOut');
+  function rect(e){ if(!e) return null; var r=e.getBoundingClientRect(); return { w:r.width, h:r.height }; }
+  return JSON.stringify({
+    exists: !!box, runRect: rect(run), stopDisplay: stop ? getComputedStyle(stop).display : '',
+    state: st ? st.textContent : '', aria: out ? out.getAttribute('aria-live') : '',
+    ph: tgt ? tgt.placeholder : '', hint: out ? out.textContent : ''
+  });
+})()
+"@
+Assert ($r39.exists -eq $true) '压测区存在于网络诊断卡内'
+Assert ([double]$r39.runRect.w -gt 0) "压测按钮有实际尺寸（$($r39.runRect.w)x$($r39.runRect.h)）"
+Assert ($r39.stopDisplay -eq 'none') "初始只显示「开始压测」（停止 display=$($r39.stopDisplay)）"
+Assert ($r39.state -ne '' -and $r39.state -notmatch '^netdiag\.') "压测状态已本地化（实际 '$($r39.state)'）"
+Assert ($r39.ph -ne '' -and $r39.ph -notmatch '^netdiag\.') "对端输入框占位已本地化（实际 '$($r39.ph)'）"
+Assert ($r39.hint -match 'iperf3|安装') '初始提示说明要先装 iperf3 工具'
+Assert ($r39.aria -eq 'polite') '压测结果区 aria-live=polite'
+
+$iperfSentBefore = ($script:UiMsgs | Where-Object { $_ -match 'netDiagIperf' }).Count
+$r40 = Exec @"
+(function(){
+  document.getElementById('netDiagIperfTarget').value = '';
+  document.getElementById('netDiagIperfRun').click();
+  return JSON.stringify({ out: document.getElementById('netDiagIperfOut').textContent });
+})()
+"@
 Pump 250
-$sentApp = ($script:UiMsgs | Where-Object { $_ -match 'netAppUsage' }).Count -gt 0
-Assert $sentApp '切换应用用量开关发送 netAppUsage 保存命令' '没有收到 netAppUsage 命令'
+$iperfSentEmpty = ($script:UiMsgs | Where-Object { $_ -match 'netDiagIperf' }).Count
+Assert ($r40.out -match '目标格式不支持') '空目标在界面就地拦截'
+Assert ($iperfSentEmpty -eq $iperfSentBefore) '空目标不发命令给宿主'
+
+$r41 = Exec @"
+(function(){
+  document.getElementById('netDiagIperfTarget').value = '192.168.1.9';
+  document.getElementById('netDiagIperfSeconds').value = '99';
+  document.getElementById('netDiagIperfRun').click();
+  return JSON.stringify({ sec: document.getElementById('netDiagIperfSeconds').value,
+    stopDisplay: getComputedStyle(document.getElementById('netDiagIperfStop')).display,
+    runDisabled: document.getElementById('netDiagIperfRun').disabled });
+})()
+"@
+Pump 300
+$iperfSentRun = ($script:UiMsgs | Where-Object { $_ -match 'netDiagIperf' -and $_ -match 'run' }).Count
+Assert ($r41.sec -eq '30') "时长被夹到 30 秒（实际 $($r41.sec)）"
+Assert ($iperfSentRun -ge 1) '点开始压测已把 netDiagIperf 命令发给宿主'
+Assert ($r41.stopDisplay -ne 'none' -and $r41.runDisabled -eq $true) '压测中：停止可见、开始禁用'
+
+$r42 = Exec @"
+(function(){
+  handleMessage({ type:'netDiagIperf', state:'ok', goodputMbps:940.5, streams:2, bytes:1200000000,
+    seconds:10, protocol:'TCP', lossPct:null, errorCode:'', note:'' });
+  var out = document.getElementById('netDiagIperfOut');
+  var txt = out.textContent;
+  var big = out.querySelector('.ntd-tool-big-v');
+  return JSON.stringify({ txt: txt, big: big ? big.textContent : '',
+    bigColor: big ? getComputedStyle(big).color : '',
+    state: document.getElementById('netDiagIperfState').textContent,
+    stopDisplay: getComputedStyle(document.getElementById('netDiagIperfStop')).display });
+})()
+"@
+Assert ($r42.txt -match '940\.5 Mbps') '结果渲染实测吞吐'
+Assert ($r42.txt -match '并发流' -and $r42.txt -match 'TCP') '结果渲染流数与协议'
+Assert ($r42.state -match '压测完成' -and $r42.stopDisplay -eq 'none') '完成后状态复位、停止隐藏'
+Assert ($r42.bigColor -match 'rgb') "吞吐数值色值来自 tokens（实际 '$($r42.bigColor)'）"
+
+$r43 = Exec @"
+(function(){
+  handleMessage({ type:'netDiagIperf', state:'fail', errorCode:'notInstalled', note:'' });
+  return JSON.stringify({ txt: document.getElementById('netDiagIperfOut').textContent,
+    cls: document.getElementById('netDiagIperfState').className });
+})()
+"@
+Assert ($r43.txt -match '扩展中心安装') '未安装时如实提示去扩展中心'
+Assert ($r43.cls -match 'is-bad') '失败状态用 is-bad'
+
+$r44 = Exec @"
+(function(){
+  handleMessage({ type:'netDiag', at:'t', state:'ok', missing:[],
+    ifs:[{ ifIndex:5, name:'WLAN', kind:'wifi', status:'Up', linkSpeedBps:866700000,
+      utilPct:72.3, utilPeak:80, utilAvg:40, recvBps:1000, sentBps:1000,
+      recvDiscard:2, sentDiscard:1, recvErr:3, sentErr:0 }],
+    host:{ retransRate:1.2, tcpTimeoutsDelta:4, tcpTimeoutsTotal:100, lossRecoveryDelta:0,
+      dupSegDelta:0, closedWinDelta:0, outsideWinDelta:0, dpcPerCpu:[], interruptsPerCpu:[], qosDropped:null } });
+  var prev = document.getElementById('netDiagWizardPrev');
+  var next = document.getElementById('netDiagWizardNext');
+  var body = document.getElementById('netDiagWizardBody');
+  var step1 = { pos: document.getElementById('netDiagWizardPos').textContent,
+    title: (body.querySelector('.ntd-wizard-step') || {}).textContent || '',
+    live: (body.querySelector('.ntd-wizard-live .ntd-mvalue') || {}).textContent || '',
+    prevDisabled: prev.disabled };
+  next.click();
+  var step2 = (body.querySelector('.ntd-wizard-live .ntd-mvalue') || {}).textContent || '';
+  next.click(); next.click(); next.click();
+  var last = { pos: document.getElementById('netDiagWizardPos').textContent,
+    nextDisabled: next.disabled, prevDisabled: prev.disabled };
+  prev.click();
+  var back = document.getElementById('netDiagWizardPos').textContent;
+  return JSON.stringify({ pos: step1.pos, title: step1.title, live: step1.live,
+    prevDisabled: step1.prevDisabled, step2: step2, last: last, back: back,
+    caveat: (body || {}).textContent || '' });
+})()
+"@
+Pump 250
+Assert ($r44.pos -match '1\s*/\s*5') "向导初始在第 1 步（实际 '$($r44.pos)'）"
+Assert ($r44.title -ne '' -and $r44.title -notmatch '^netdiag\.') "第 1 步标题已本地化（实际 '$($r44.title)'）"
+Assert ($r44.live -match '72\.3%') "第 1 步带实时利用率（实际 '$($r44.live)'）"
+Assert ($r44.prevDisabled -eq $true) '第 1 步时「上一步」禁用'
+Assert ($r44.step2 -match '重传率') "第 2 步带重传率（实际 '$($r44.step2)'）"
+Assert ($r44.last.nextDisabled -eq $true -and $r44.back -match '4\s*/\s*5') '最后一步下一步禁用，可回退'
+Assert ($r44.caveat -match '不构成因果结论') '向导标明只给判读方向'
+
+$r45 = Exec @"
+(function(){
+  window.PerfNetDiag.wizard.go(4);
+  var before = document.getElementById('netDiagWizardBody').textContent;
+  handleMessage({ type:'netDiagEStats', active:true, state:'active', since:'t', flows:[
+    { name:'a', zeroWin:true, cwnd:65536 }, { name:'b', zeroWin:false, cwnd:65536 }] });
+  var after = document.getElementById('netDiagWizardBody').textContent;
+  return JSON.stringify({ before: before, after: after });
+})()
+"@
+Assert ($r45.before -match '暂无数据') '未开深度诊断时第 5 步如实「暂无数据」'
+Assert ($r45.after -match '2 条连接' -and $r45.after -match '零窗口 1 条') '第 5 步串联连接级数据'
 
 if ($fail -eq 0) { Ok '网络页真 WebView2 自证全部通过' } else { Write-Host "失败 $fail 项" -ForegroundColor Red }
 try { $form.Dispose() } catch { }

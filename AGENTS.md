@@ -101,6 +101,20 @@ build\          pack.ps1 · launcher.cs · setup-core.cs · setup-ui.cs · setup
 **内容可读性**（用户 2.2.27 提出）：更新公告的内容正文（`.update-copy`）在半透明卡片上
 用 `--text-strong` 保证对比度；**只改内容区**，筛选条与导航区文字不动。
 
+**浮窗透明度不变量**（用户 2.2.30 提出 · 2.2.28 实现）：浮窗背景不透明度与文字透明度必须解耦。
+绘制走分层窗口逐像素 Alpha（`UpdateLayeredWindow` + 32bpp ARGB），背景按 `overlay.opacity`
+带 alpha，**文字像素恒 alpha=255**；禁止退回整窗 `Form.Opacity`（会拖淡文字）。
+WinForms Label 只作布局/命中源，分层模式下字色置透明避免重影。
+能力探测失败时回退旧路径是允许的，但必须保留回退分支，且纯透明度改动只重绘不重建窗口。
+改动此区域必须跑三个探针：`tests\probe-overlay-alpha.ps1`（契约）、
+`tests\probe-overlay-alpha-pixels.ps1`（位图像素）、
+`tests\probe-overlay-alpha-screen.ps1`（**真实屏幕合成**：走生产 Show-Overlay，
+从屏幕截图读文字亮度，断言 0/30/60/100 四档透明度下文字亮度极差 ≤30）。
+**教训**：只验位图像素不够——2.2.28 首次实现位图 alpha 全对，但因 WinForms 的
+Opacity/TransparencyKey 留下的 LWA 标志未清，`UpdateLayeredWindow` 返回 87 静默回退整窗 Opacity，
+用户肉眼验收失败。启用分层必须先撤销再重设 `WS_EX_LAYERED` 清掉 LWA 标志，
+并把 `Form.Opacity` 归 1；handle 未创建时主动 `CreateHandle()`；Show 后强制 `Set-OverlayVisuals`。
+
 ## 发布决策（硬规则）
 
 - **是否发布由用户决定**。新版本一旦对外（tag、GitHub Release、`updates` 分支、`latest.json`、镜像同步），

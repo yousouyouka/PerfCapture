@@ -161,6 +161,139 @@ function Get-OverlayStyle {
     }
 }
 
+# ---------- 2.2.28 分层窗口逐像素 Alpha ----------
+# 背景按 opacity 带 alpha（0..255），文字恒 alpha=255——两者独立，不再互相拖淡。
+# 复用 Label 控件的 Text/Bounds/Font/ForeColor 作为绘制源，布局与交互逻辑不动。
+$script:OverlayLayered = $false        # 当前是否走分层窗口路径
+$script:OverlayLayeredBitmap = $null   # 当前位图（需保持引用，提交期间不可被 GC）
+$script:OverlayLayeredMemDc = $null    # 兼容旧路径：GDI+ 位图句柄
+
+function New-OverlayLayeredBitmap {
+    param($Form, $BgAlpha, $TextColor, $Font)
+    $w = [int]$Form.ClientSize.Width
+    $h = [int]$Form.ClientSize.Height
+    if ($w -le 0 -or $h -le 0) { return $null }
+    $bmp = New-Object System.Drawing.Bitmap($w, $h, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    try {
+        # 背景：alpha 由滑杆给出；0 时给 1（保留极弱命中底，鼠标仍可拖分层窗口）。
+        $a = [int]$BgAlpha
+        if ($a -lt 1) { $a = 1 }
+        if ($a -gt 255) { $a = 255 }
+        $g.Clear([System.Drawing.Color]::FromArgb($a, 26, 28, 34))
+
+        $cfg = Get-OverlayCfg
+        $style = Get-OverlayStyle $cfg
+        # 文字用纯色（alpha 255）绘制，不随背景透明度变化
+        $brush = New-Object System.Drawing.SolidBrush($style.color)
+        $fmt = [System.Drawing.StringFormat]::GenericDefault.Clone()
+        $fmt.Alignment = [System.Drawing.StringAlignment]::Near
+        $fmt.LineAlignment = [System.Drawing.StringAlignment]::Center
+        $fmt.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap
+        try {
+            foreach ($row in @($script:OverlayControls)) {
+                foreach ($c in @($row.name, $row.value)) {
+                    if (-not $c.Visible) { continue }
+                    $txt = [string]$c.Text
+                    if ([string]::IsNullOrEmpty($txt)) { continue }
+                    # 复用控件 Bounds；右对齐数值按 TextAlign 走
+                    # 用字符串比较避免枚举类型在某些 runspace 下解析失败
+                    $align = if (([string]$c.TextAlign) -eq 'MiddleRight') {
+                        [System.Drawing.StringAlignment]::Far
+                    } else { [System.Drawing.StringAlignment]::Near }
+                    $fmt.Alignment = $align
+                    $rect = New-Object System.Drawing.RectangleF(
+                        [single]$c.Left, [single]$c.Top, [single]$c.Width, [single]$c.Height)
+                    $g.DrawString($txt, $c.Font, $brush, $rect, $fmt)
+                }
+            }
+        } finally {
+            $brush.Dispose()
+            $fmt.Dispose()
+        }
+    } finally {
+        $g.Dispose()
+    }
+    return $bmp
+}
+
+# 提交一次分层窗口帧；成功返回 $true。任何异常都返回 $false 让调用方回落。
+function Update-OverlayLayered {
+    $f = $script:OverlayForm
+    if (-not $f -or -not $script:OverlayLayered) { return $false }
+    try {
+        $cfg = Get-OverlayCfg
+        $op = [int]$cfg.opacity
+        $bgAlpha = if ($op -le 0) { 0 } else { [int][math]::Round(($op / 100.0) * 255.0) }
+        $style = Get-OverlayStyle $cfg
+        $bmp = New-OverlayLayeredBitmap -Form $f -BgAlpha $bgAlpha -TextColor $style.color -Font $f.Font
+        if (-not $bmp) { return $false }
+        # GetHbitmap 的 Color.FromArgb(0) 让透明像素不被压成黑底，保住逐像素 alpha
+        $hbitmap = $bmp.GetHbitmap([System.Drawing.Color]::FromArgb(0, 0, 0, 0))
+        $ok = [PerfOverlayNative]::CommitBitmap($f.Handle, $hbitmap, $bmp.Width, $bmp.Height, $f.Left, $f.Top)
+        [void][PerfOverlayNative]::DeleteObject($hbitmap)
+        $bmp.Dispose()
+        return $ok
+    } catch { return $false }
+}
+
+# 分层模式下把 Label 的 ForeColor 设为全透明：位图负责显示文字，
+# 控件只保留 Bounds/Text/Font 供绘制源与鼠标命中，避免 WinForms 再画一套重叠文字。
+function Set-OverlayLabelInk([bool]$Invisible) {
+    foreach ($row in @($script:OverlayControls)) {
+        foreach ($c in @($row.name, $row.value)) {
+            try {
+                if ($Invisible) {
+                    $c.ForeColor = [System.Drawing.Color]::FromArgb(0, 0, 0, 0)
+                } else {
+                    $c.ForeColor = (Get-OverlayStyle (Get-OverlayCfg)).color
+                }
+            } catch { }
+        }
+    }
+}
+
+# 尝试进入分层模式；失败时撤销并回落旧路径
+function Enable-OverlayLayered {
+    if ($script:OverlayLayered) { return $true }
+    $f = $script:OverlayForm
+    if (-not $f -or -not ('PerfOverlayNative' -as [type])) { return $false }
+    try {
+        # 创建窗体时（Show 之前）没有 handle；主动建一个，确保首次就能进分层路径，
+        # 而不是静默回落到整窗 Opacity（2.2.28 验收失败的根因）。
+        if (-not $f.IsHandleCreated) { $f.CreateHandle() }
+        if (-not $f.IsHandleCreated) { return $false }
+        # 关键（2.2.28 验收失败根因）：Form.Opacity / TransparencyKey 都会调用
+        # SetLayeredWindowAttributes 设置 LWA_ALPHA / LWA_COLORKEY，与 UpdateLayeredWindow
+        # 的逐像素 alpha 互斥——带着 0.6 的 Opacity 提交会得到 ERROR_INVALID_PARAMETER(87)。
+        # 必须先把整窗 alpha 恢复 1.0、清掉 color key，再启用分层。
+        $f.TransparencyKey = [System.Drawing.Color]::Empty
+        if ($f.Opacity -ne 1.0) { $f.Opacity = 1.0 }
+        if (-not [PerfOverlayNative]::EnableLayered($f.Handle)) { return $false }
+        Set-OverlayLabelInk $true
+        $script:OverlayLayered = $true
+        if (-not (Update-OverlayLayered)) {
+            Set-OverlayLabelInk $false
+            [PerfOverlayNative]::DisableLayered($f.Handle)
+            $script:OverlayLayered = $false
+            return $false
+        }
+        return $true
+    } catch {
+        $script:OverlayLayered = $false
+        return $false
+    }
+}
+
+function Disable-OverlayLayered {
+    $f = $script:OverlayForm
+    if ($f -and ('PerfOverlayNative' -as [type])) {
+        try { [PerfOverlayNative]::DisableLayered($f.Handle) } catch { }
+    }
+    Set-OverlayLabelInk $false
+    $script:OverlayLayered = $false
+}
+
 # 九宫格 / 百分比 → 工作区坐标（custom 时直接用像素）
 function Get-OverlayPlacement {
     param($Cfg, [int]$W, [int]$H)
@@ -197,11 +330,70 @@ function Get-OverlayHotkeyVk {
 # ---------- 窗体 ----------
 function Initialize-OverlayNative {
     if ('PerfOverlayNative' -as [type]) { return }
+    # 2.2.28：分层窗口逐像素 Alpha——背景按 opacity 带 alpha，文字恒 255（不受背景拖淡）。
+    # 只在此 helper 里用 C# 5 语法（本项目约束）；失败时 Set-OverlayVisuals 回落整窗 Opacity。
     $cs = @(
         'using System;'
         'using System.Runtime.InteropServices;'
         'public static class PerfOverlayNative {'
         '    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);'
+        '    [DllImport("user32.dll", SetLastError=true)] public static extern bool UpdateLayeredWindow('
+        '        IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize, IntPtr hdcSrc,'
+        '        ref POINT pptSrc, uint crKey, ref BLENDFUNCTION blend, uint flags);'
+        '    [DllImport("user32.dll", SetLastError=true)] public static extern IntPtr GetDC(IntPtr hwnd);'
+        '    [DllImport("user32.dll", SetLastError=true)] public static extern int ReleaseDC(IntPtr hwnd, IntPtr hdc);'
+        '    [DllImport("gdi32.dll", SetLastError=true)] public static extern IntPtr CreateCompatibleDC(IntPtr hdc);'
+        '    [DllImport("gdi32.dll", SetLastError=true)] public static extern int DeleteDC(IntPtr hdc);'
+        '    [DllImport("gdi32.dll", SetLastError=true)] public static extern IntPtr SelectObject(IntPtr hdc, IntPtr obj);'
+        '    [DllImport("gdi32.dll", SetLastError=true)] public static extern int DeleteObject(IntPtr obj);'
+        '    [DllImport("user32.dll", SetLastError=true)] public static extern int GetWindowLong(IntPtr hwnd, int index);'
+        '    [DllImport("user32.dll", SetLastError=true)] public static extern int SetWindowLong(IntPtr hwnd, int index, int value);'
+        '    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }'
+        '    [StructLayout(LayoutKind.Sequential)] public struct SIZE { public int CX, CY; }'
+        '    [StructLayout(LayoutKind.Sequential)] public struct BLENDFUNCTION {'
+        '        public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat;'
+        '    }'
+        '    public const int GWL_EXSTYLE = -20;'
+        '    public const int WS_EX_LAYERED = 0x00080000;'
+        '    public const byte AC_SRC_OVER = 0;'
+        '    public const byte AC_SRC_ALPHA = 1;'
+        '    public const uint ULW_ALPHA = 2;'
+        '    [DllImport("user32.dll", SetLastError=true)] public static extern bool SetLayeredWindowAttributes('
+        '        IntPtr hwnd, uint crKey, byte alpha, uint flags);'
+        '    public static bool EnableLayered(IntPtr hwnd) {'
+        '        int ex = GetWindowLong(hwnd, GWL_EXSTYLE);'
+        '        // WinForms 的 Opacity/TransparencyKey 会置 LWA_ALPHA/LWA_COLORKEY，'
+        '        // 与 ULW_ALPHA 逐像素模式互斥（否则 UpdateLayeredWindow 返回 87）。'
+        '        // 先撤掉 WS_EX_LAYERED 再重新加上，把分层状态彻底重置为逐像素模式。'
+        '        SetWindowLong(hwnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);'
+        '        SetWindowLong(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);'
+        '        return true;'
+        '    }'
+        '    public static void DisableLayered(IntPtr hwnd) {'
+        '        int ex = GetWindowLong(hwnd, GWL_EXSTYLE);'
+        '        SetWindowLong(hwnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);'
+        '    }'
+        '    public static int LastError = 0;'
+        '    public static bool CommitBitmap(IntPtr hwnd, IntPtr bitmap, int width, int height, int x, int y) {'
+        '        IntPtr screen = GetDC(IntPtr.Zero);'
+        '        if (screen == IntPtr.Zero) return false;'
+        '        IntPtr mem = CreateCompatibleDC(screen);'
+        '        if (mem == IntPtr.Zero) { ReleaseDC(IntPtr.Zero, screen); return false; }'
+        '        IntPtr old = SelectObject(mem, bitmap);'
+        '        PerfOverlayNative.POINT dst = new PerfOverlayNative.POINT(); dst.X = x; dst.Y = y;'
+        '        PerfOverlayNative.POINT src = new PerfOverlayNative.POINT(); src.X = 0; src.Y = 0;'
+        '        PerfOverlayNative.SIZE size = new PerfOverlayNative.SIZE(); size.CX = width; size.CY = height;'
+        '        PerfOverlayNative.BLENDFUNCTION blend = new PerfOverlayNative.BLENDFUNCTION();'
+        '        blend.BlendOp = AC_SRC_OVER; blend.BlendFlags = 0;'
+        '        blend.SourceConstantAlpha = 255; blend.AlphaFormat = AC_SRC_ALPHA;'
+        '        bool ok = UpdateLayeredWindow(hwnd, screen, ref dst, ref size, mem, ref src,'
+        '            0, ref blend, ULW_ALPHA);'
+        '        if (!ok) LastError = System.Runtime.InteropServices.Marshal.GetLastWin32Error();'
+        '        SelectObject(mem, old);'
+        '        DeleteDC(mem);'
+        '        ReleaseDC(IntPtr.Zero, screen);'
+        '        return ok;'
+        '    }'
         '}'
     ) -join "`n"
     try { Add-Type -TypeDefinition $cs -Language CSharp -ErrorAction Stop } catch { }
@@ -336,6 +528,7 @@ function Apply-OverlayLayout {
         $h = [int]($sz.Height + $pad)
         $first.value.SetBounds($pad, [int]($pad / 2), $sz.Width, $sz.Height)
         $f.Size = New-Object System.Drawing.Size($w, $h)
+        if ($script:OverlayLayered) { [void](Update-OverlayLayered) }
         return
     }
 
@@ -397,20 +590,29 @@ function Apply-OverlayLayout {
         }
         $f.Size = New-Object System.Drawing.Size([int]($pad * 2 + $nameW + 14 + $valW), [int]($y + $pad))
     }
+    if ($script:OverlayLayered) { [void](Update-OverlayLayered) }
 }
 
-# 背景不透明度：
-#   0   = 背景完全透明（TransparencyKey 抠掉底色），文字仍是 100% 不透明 —— 这是默认值
-#   >0  = 整窗按百分比半透明（WinForms 的 Opacity 只能整窗，文字会跟着变淡）
+# 背景不透明度（2.2.28 重写）：
+#   优先走分层窗口逐像素 Alpha——背景按 opacity 带 alpha、文字恒 100% 不透明；
+#   失败时回落 2.2.27 旧路径（0=TransparencyKey 抠色，>0=整窗 Opacity），浮窗不会消失。
 function Set-OverlayVisuals {
     $f = $script:OverlayForm
     if (-not $f) { return }
     $cfg = Get-OverlayCfg
     $style = Get-OverlayStyle $cfg
     $op = [int]$cfg.opacity
+
+    if (Enable-OverlayLayered) {
+        if (Update-OverlayLayered) { return }
+        # 分层已启用但提交失败：退回旧路径前先关掉分层标志
+        Disable-OverlayLayered
+    }
+
+    # ---- 旧路径（回退）：整窗 Opacity / TransparencyKey ----
     try {
+        $f.Opacity = 1.0
         if ($op -le 0) {
-            $f.Opacity = 1.0
             $f.BackColor = $style.key
             $f.TransparencyKey = $style.key
         } else {
@@ -427,10 +629,13 @@ function Rebuild-Overlay {
         try { $script:OverlayForm.Hide(); $script:OverlayForm.Dispose() } catch { }
         $script:OverlayForm = $null
     }
+    # 2.2.28：旧窗体销毁后分层标志必须重置；新窗体在 Build 末尾按能力重新探测启用
+    $script:OverlayLayered = $false
     Build-OverlayForm | Out-Null
     if ($wasVisible) {
         $script:OverlayForm.Show()
         $script:OverlayForm.TopMost = $true
+        Set-OverlayVisuals   # Show 后 handle 就绪，重新探测分层路径
     }
 }
 
@@ -642,8 +847,15 @@ function Apply-OverlayConfig {
         if (-not $hk.ctrl -and -not $hk.alt -and -not $hk.shift) { $hk.ctrl = $true }
     }
     try { Save-Config } catch { }
-    # 样式/尺寸变化需要重建才能生效；纯透明度改动直接改属性
-    if ($script:OverlayForm) { Rebuild-Overlay }
+    # 2.2.28：纯透明度改动只重绘提交，不重建窗体（重建会闪，违背"顺滑"目标）。
+    # 前端滑杆每次只下发一个字段，据此判定；其余样式/尺寸变化仍需重建。
+    $inProps = @()
+    if ($In -is [System.Management.Automation.PSCustomObject]) { $inProps = @($In.PSObject.Properties | Where-Object { $null -ne $_.Value } | ForEach-Object { $_.Name }) }
+    elseif ($In -is [hashtable]) { $inProps = @($In.Keys | Where-Object { $null -ne $In[$_] }) }
+    $opacityOnly = ($inProps.Count -eq 1 -and $inProps[0] -eq 'opacity')
+    if ($script:OverlayForm) {
+        if ($opacityOnly) { Set-OverlayVisuals } else { Rebuild-Overlay }
+    }
     Send-OverlayState
 }
 
@@ -652,6 +864,9 @@ function Show-Overlay {
     if (-not $script:OverlayForm) { Build-OverlayForm | Out-Null }
     $script:OverlayForm.Show()
     $script:OverlayForm.TopMost = $true
+    # Show 之后 handle 已就绪：强制走一次视觉刷新，确保分层窗口真正启用
+    # （Build 阶段 handle 可能未创建，导致静默回退整窗 Opacity）
+    Set-OverlayVisuals
     $script:OverlayVisible = $true
     Start-OverlayTimer
     Set-MetricsConsumer -Name 'overlay' -On $true

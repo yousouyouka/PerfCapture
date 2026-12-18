@@ -147,6 +147,18 @@ function Test-ExtensionDependency($Entry) {
         $bag = Get-ExtensionBag
         $st = if ($bag.ContainsKey($Entry.id)) { $bag[$Entry.id] } else { $null }
         $installPath = if ($st -isnot [string] -and $null -ne $st) { [string]$st.installedPath } else { '' }
+        # 工具型（verifyKind=file）：没有常驻进程可要求，只要自有副本与主可执行文件在就算就绪。
+        if ([string]$Entry.package.verifyKind -eq 'file') {
+            $miss = @()
+            if (-not $installPath -or -not (Test-Path -LiteralPath $installPath)) { $miss += 'installMissing' }
+            $exe = ''
+            if ($installPath -and $Entry.package.processCommand) {
+                $exe = [string]$Entry.package.processCommand
+                $exe = $exe.Replace('{DIR}', $installPath).Replace('{ID}', [string]$Entry.id).Replace('{VERSION}', [string]$Entry.package.version)
+            }
+            if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { $miss += 'toolMissing' }
+            return [pscustomobject]@{ ok = ($miss.Count -eq 0); missing = $miss; shmState = '' }
+        }
         $procId = if ($st -isnot [string] -and $null -ne $st) { [int]($st.installPid) } else { 0 }
         $miss = @()
         if (-not $installPath -or -not (Test-Path -LiteralPath $installPath)) { $miss += 'installMissing' }
@@ -828,6 +840,29 @@ function Enable-ExtensionCore([string]$Id) {
     if (-not $e) { Send-ExtensionError $Id 'unknown'; return $false }
     if (-not $e.available) { Send-ExtensionError $Id 'notAvailable'; return $false }
     if ($e.package -and $e.package.kind) {
+        # 工具型（verifyKind=file）：不常驻、不自启。副本已在 → 登记启用即可（运行由使用方按需发起）；
+        # 副本缺失 → 走一次完整供应（下载/校验/铺副本），供应成功后同样不启动进程。
+        if ([string]$e.package.verifyKind -eq 'file') {
+            $dep = Test-ExtensionDependency $e
+            if ($dep.ok) {
+                $dir = Get-ExtensionInstallRoot $Id
+                Set-ExtensionPersistState $Id 'enabled' '' @{
+                    installedPath = $dir
+                    installPid    = 0
+                    startedByUs   = $false
+                    autoStart     = $false
+                    lastNote      = ''
+                }
+                Send-ExtensionState $Id
+                Send-ExtensionList
+                Write-AppLog ('扩展已启用（工具型，无常驻进程）: ' + $Id)
+                return $true
+            }
+            if (Get-Command Start-ExtensionProvision -ErrorAction SilentlyContinue) {
+                return (Start-ExtensionProvision $Id 'enable')
+            }
+            Send-ExtensionError $Id 'provisionUnavailable'; return $false
+        }
         # 已安装过的副本优先直接拉起：用户点「关闭 → 启用」不该再走一遍下载安装与 UAC。
         # 三态返回：blocked 表示有杀不掉的残留（已回推错误），此时绝不能回退到重装。
         if (Get-Command Start-ExtensionCopy -ErrorAction SilentlyContinue) {
@@ -885,6 +920,10 @@ function Disable-ExtensionCore([string]$Id) {
     #    RTSS 的注入器（RTSSHooksLoader64）是独立进程，主进程退出后它会变成孤儿继续注入游戏，
     #    这正是「关闭后游戏内 DLSS 选项仍消失」的根因。
     $runtime = Stop-ExtensionProcess $Id
+    # ②b 工具型（iperf3）：正在进行的压测是我们启动的进程，关闭即结束并收回前台状态。
+    if ($e -and [string]$e.mode -eq 'measurement-tool' -and (Get-Command Stop-NetDiagIperfJob -ErrorAction SilentlyContinue)) {
+        try { Stop-NetDiagIperfJob } catch { }
+    }
     # ③ 撤销系统级注册痕迹（Vulkan 隐式层 / 安装键）。
     #    必须在进程结束之后做：RTSS 退出时有回写注册表的动作，先删会被它补回去。
     #    这一步才是「关闭后 DLSS 恢复正常」的关键——只杀进程时，层注册仍在，

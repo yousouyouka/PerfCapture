@@ -31,7 +31,7 @@ $script:NetLoaded = $false
 
 # ---------- 一轮采样（runspace 里执行；单引号 here-string，禁止变量展开） ----------
 $script:NetSampleScript = @'
-param($Queue, $Ctl, $StorePath)
+param($Queue, $Ctl, $StorePath, $DiagCorePath)
 
 # 网卡分类：物理（Wi-Fi / 以太网）与虚拟（VPN / 虚拟交换机）分开标，供界面与口径使用。
 # 依据：Get-NetAdapter 的 Virtual 布尔 + MediaType（'Native 802.11' / '802.3'）+ 描述关键词兜底。
@@ -39,6 +39,22 @@ param($Queue, $Ctl, $StorePath)
 # 防止这里与代理/宿主各写一份导致 __meta 种类漂移。
 if ($StorePath -and (Test-Path -LiteralPath $StorePath)) { . $StorePath }
 function Get-NetKind($m) { return (Get-NetAdapterKindShared $m) }
+# 2.2.31：把 LinkSpeed 字符串（"573.5 Mbps" / "1.0 Gbps" / "100 Mbps"）换成字节/秒上限。
+# 解析不了返回 0（跳过校验，绝不因格式差异误杀真实速率）。1.5 倍余量由调用方乘。
+function Get-NetLinkCapBps([string]$Text) {
+    if ([string]::IsNullOrWhiteSpace($Text)) { return 0.0 }
+    if ($Text -match '(?i)([\d.]+)\s*(Gbps|Mbps|Kbps|bps)') {
+        $num = 0.0
+        if (-not [double]::TryParse($matches[1], [ref]$num)) { return 0.0 }
+        $unit = $matches[2].ToLowerInvariant()
+        $bits = if ($unit -eq 'gbps') { $num * 1e9 }
+                elseif ($unit -eq 'mbps') { $num * 1e6 }
+                elseif ($unit -eq 'kbps') { $num * 1e3 }
+                else { $num }
+        return [double]($bits / 8.0)
+    }
+    return 0.0
+}
 
 $meta = @{}
 $metaByName = @{}   # 网卡名 -> ifIndex（裸 runspace 里统计对象没有 ifIndex 别名属性，按 Name 配对）
@@ -48,6 +64,19 @@ $tick = 0
 $pnames = @{}    # pid -> 进程名（连接视图用）
 $dnsCache = @{}  # ip -> 主机名（'' = 已查无/未解析）；反向 DNS 默认关，开了也限预算
 $dnsBudget = 0
+
+# ---- 网络诊断（2.2.33 · P1）：全部在本 runspace 内，宿主只转发 ----
+# 纯函数（单位换算/利用率窗口/累计 delta）在 netdiag-core.ps1，与探针共用同一实现。
+# 页面门控：宿主每秒把 $Ctl.diag 置成「网络页是否打开」；关页时这里零开销。
+# CIM 轮转：三类各有 265–385ms 成本，每 3 秒查一类错峰（单 tick ≤400ms 预算），绝不一次全查。
+$diagWin = @{}      # ifIndex -> 利用率滑动窗口（netdiag-core 的 New-NetDiagWindow 实体）
+$diagErrBase = @{}  # ifIndex -> @{ rd; sd; re; se } 错包/丢包基线（delta 用）
+$diagCim = @{}      # 累计型 CIM 计数器基线（Get-NetDiagDelta 维护）
+$diagHost = @{}     # 主机级诊断最新结果（retransRate / 超时 delta / 丢包分类 delta）
+$diagTick = 0
+$diagClasses = @('tcpv4', 'diag', 'drop')
+$diagCoreLoaded = $false
+if ($DiagCorePath -and (Test-Path -LiteralPath $DiagCorePath)) { . $DiagCorePath; $diagCoreLoaded = $true }
 
 # 端口 → 服务推断（按端口映射，如实标注；QUIC 与 HTTPS 同为 UDP 443 不可分）
 function Get-NetSvc([int]$Port, [string]$Proto) {
@@ -105,6 +134,7 @@ while ($true) {
         # 注意：这里必须用「普通数组 + 普通哈希表」——PS 5.1 对装有 [ordered] 字典的
         # List[object] 做 @() 枚举会抛「Argument types do not match」（2.2.1 自检抓出的根因）
         $ifs = @()
+        $diagIfs = @()   # 本秒的诊断行（与 $ifs 一一对应；页面未开时保持空）
         $dnsBudget = 2
         $wantDns = ($Ctl -and $Ctl.reverseDns)
         # 连接/会话快照（L3 口径：只列「现在谁连着谁」，不计字节）
@@ -187,6 +217,18 @@ while ($true) {
                         if ($dr -ge 0 -and $ds -ge 0) {
                             $recvBps = [math]::Round($dr / $dt, 0)
                             $sentBps = [math]::Round($ds / $dt, 0)
+                            # 2.2.31：物理上限校验。高速流量时计数器会跳变（驱动批量更新/重置恢复），
+                            # 差分把跳变当增量 → 出现 793 MB/s 这种超过链路速度 11 倍的荒谬值。
+                            # 任何速率超过链路速度 1.5 倍即为不可能，丢弃该秒并重置基线。
+                            $cap = (Get-NetLinkCapBps $linkSpeed) * 1.5
+                            if ($cap -gt 0 -and ($recvBps -gt $cap -or $sentBps -gt $cap)) {
+                                if (Get-Command Write-AppLog -ErrorAction SilentlyContinue) {
+                                    Write-AppLog ("网卡速率超链路上限已丢弃: $nm3 recv=$recvBps sent=$sentBps cap=$([math]::Round($cap,0))") 'WARN'
+                                }
+                                $recvBps = $null
+                                $sentBps = $null
+                                $prev.Remove($idx)
+                            }
                         } else {
                             # 计数器回退 = 网卡重连或驱动重置：这一秒不报速率，重置基线
                             $prev.Remove($idx)
@@ -209,17 +251,103 @@ while ($true) {
                 recvTotal= $recvTotal
                 sentTotal= $sentTotal
             }
+            # ---- 诊断行（2.2.33 · P1）：利用率窗口 + 错包/丢包 delta，全部零 WMI 成本 ----
+            if ($diagCoreLoaded -and $Ctl.diag) {
+                $linkBps = 0.0
+                try { $linkBps = ConvertTo-NetDiagLinkBps $linkSpeed } catch { }
+                $util = $null
+                try { $util = Update-NetDiagWindow $diagWin $idx $recvBps $sentBps $linkBps } catch { }
+                # 错包/丢包：$s 上就有 4 个累计字段，delta 与 CIM 同一套纪律（回退→null）
+                $cur4 = @{ rd = $null; sd = $null; re = $null; se = $null }
+                try { if ($null -ne $s.ReceivedDiscardedPackets) { $cur4.rd = [double]$s.ReceivedDiscardedPackets } } catch { }
+                try { if ($null -ne $s.OutboundDiscardedPackets) { $cur4.sd = [double]$s.OutboundDiscardedPackets } } catch { }
+                try { if ($null -ne $s.ReceivedPacketErrors) { $cur4.re = [double]$s.ReceivedPacketErrors } } catch { }
+                try { if ($null -ne $s.OutboundPacketErrors) { $cur4.se = [double]$s.OutboundPacketErrors } } catch { }
+                $d4 = @{ recvDiscard = $null; sentDiscard = $null; recvErr = $null; sentErr = $null }
+                if ($diagErrBase.ContainsKey($idx)) {
+                    $pb = $diagErrBase[$idx]
+                    $pairMap = @{ rd = 'recvDiscard'; sd = 'sentDiscard'; re = 'recvErr'; se = 'sentErr' }
+                    foreach ($k in 'rd', 'sd', 're', 'se') {
+                        if ($null -ne $cur4[$k] -and $null -ne $pb[$k] -and $cur4[$k] -ge $pb[$k]) {
+                            $d4[$pairMap[$k]] = ($cur4[$k] - $pb[$k])
+                        }
+                    }
+                }
+                $diagErrBase[$idx] = $cur4
+                $diagIfs += @{
+                    ifIndex     = $idx
+                    name        = if ($m) { [string]$m.Name } else { [string]$s.Name }
+                    kind        = Get-NetKind $m
+                    status      = $status
+                    mtu         = $null
+                    linkSpeedBps= $linkBps
+                    utilPct     = if ($util) { $util.utilPct } else { $null }
+                    utilPeak    = if ($util) { $util.utilPeak } else { $null }
+                    utilAvg     = if ($util) { $util.utilAvg } else { $null }
+                    over70      = if ($util) { $util.over70 } else { $null }
+                    over85      = if ($util) { $util.over85 } else { $null }
+                    recvBps     = $recvBps
+                    sentBps     = $sentBps
+                    recvDiscard = $d4.recvDiscard
+                    sentDiscard = $d4.sentDiscard
+                    recvErr     = $d4.recvErr
+                    sentErr     = $d4.sentErr
+                }
+            }
         }
         foreach ($gone in @($prev.Keys | Where-Object { -not $seen.ContainsKey($_) })) { [void]$prev.Remove($gone) }
+        # 消失的网卡：窗口与错包基线一并清掉（重连后从零开始，峰值不跨口径）
+        foreach ($gone in @($diagWin.Keys | Where-Object { -not $seen.ContainsKey($_) })) {
+            [void]$diagWin.Remove($gone)
+            [void]$diagErrBase.Remove($gone)
+        }
         $wall = $now
+        # ---- CIM 轮转（2.2.33 · P1）：每 3 秒查一类，错峰控制单 tick ≤400ms ----
+        # TCPv4 = 速率型（Persec，直接比值）；Diagnostics / Drop = 累计型（delta）。
+        # 首轮无基线 → delta 为 null（前端如实显示待采样，不填 0）。
+        if ($diagCoreLoaded -and $Ctl.diag) {
+            $diagTick++
+            if (($diagTick % 3) -eq 0) {
+                $cls = $diagClasses[[int](($diagTick / 3) % 3)]
+                try {
+                    if ($cls -eq 'tcpv4') {
+                        $o = Get-CimInstance Win32_PerfFormattedData_Tcpip_TCPv4 -ErrorAction Stop | Select-Object -First 1
+                        $rt = Get-NetDiagDelta $diagCim 'retrans' ([double]$o.SegmentsRetransmittedPersec)
+                        $st = Get-NetDiagDelta $diagCim 'sent' ([double]$o.SegmentsSentPersec)
+                        if ($null -ne $rt -and $null -ne $st -and $st -gt 0) {
+                            $rate = [math]::Round($rt / $st * 100.0, 2)
+                            # 超物理上限（>100%）= 采样窗口错位的伪值，拦截不显示（2.2.31 纪律）
+                            $diagHost.retransRate = if ($rate -ge 0 -and $rate -le 100) { $rate } else { $null }
+                        } else {
+                            $diagHost.retransRate = $null
+                        }
+                    } elseif ($cls -eq 'diag') {
+                        $o = Get-CimInstance Win32_PerfFormattedData_TCPIPCounters_TCPIPPerformanceDiagnostics -ErrorAction Stop | Select-Object -First 1
+                        $diagHost.tcpTimeoutsDelta = Get-NetDiagDelta $diagCim 'timeouts' ([double]$o.TCPtimeouts)
+                        $diagHost.tcpTimeoutsTotal = [double]$o.TCPtimeouts
+                        $diagHost.lossRecoveryDelta = Get-NetDiagDelta $diagCim 'loss' ([double]$o.TCPlossrecoveryepisodes)
+                    } elseif ($cls -eq 'drop') {
+                        $o = Get-CimInstance Win32_PerfFormattedData_TCPIPCounters_TCPIPTransportLayerPacketDropCounters -ErrorAction Stop | Select-Object -First 1
+                        $diagHost.dupSegDelta = Get-NetDiagDelta $diagCim 'dup' ([double]$o.InetDiscardDuplicateSegment)
+                        $diagHost.closedWinDelta = Get-NetDiagDelta $diagCim 'closedwin' ([double]$o.InetDiscardClosedWindow)
+                        $diagHost.outsideWinDelta = Get-NetDiagDelta $diagCim 'outsidewin' ([double]$o.InetDiscardOutsideWindow)
+                    }
+                } catch { }
+            }
+        }
         # 跨 runspace 纪律（2.2.1）：样本一律序列化成 JSON 字符串入队，宿主 ConvertFrom-Json 还原。
         # 嵌套集合/字典对象跨 runspace 枚举会抛「Argument types do not match」，且装有 [ordered]
         # 字典的 List[object] 连宿主侧 @() 枚举都会炸（metrics 采样器只传标量所以没踩到）。
+        $diagPayload = $null
+        if ($diagCoreLoaded -and $Ctl.diag -and $diagIfs.Count -gt 0) {
+            $diagPayload = @{ ifs = $diagIfs; host = $diagHost }
+        }
         $payload = @{
             at   = $now.ToString('yyyy-MM-dd HH:mm:ss')
             ifs  = $ifs
             conns= $conns
             connTruncated = ($conns.Count -ge 100)
+            diag = $diagPayload
         }
         [void]$Queue.Enqueue(($payload | ConvertTo-Json -Depth 6 -Compress))
     } catch {
@@ -248,6 +376,7 @@ $script:NetAlertedIf = @{}       # 'yyyy-MM-dd|接口名' -> $true（按接口�
 $script:NetAlertStatePath = $null  # 告警状态文件：重启后不重复轰炸（2.2.9）
 $script:NetIpOwner = @{}         # 本地 IP -> @{ idx; name }（连接级接口归因，2.2.10）
 $script:NetIpOwnerAt = $null     # 上面这张表的刷新时间（10 秒节流）
+$script:NetDiagLatest = $null    # 诊断最新快照（2.2.33 · P1，来自采样 payload 的 diag 节点）
 
 # Convert-NetDayNode / Compress-NetExpiredDays 实体在 net-store.ps1（2.2.15 · F1），这里直接调用。
 
@@ -765,6 +894,94 @@ function Update-NetUiRatesFromSample($sample) {
     Update-NetTray $rr $ss
 }
 
+# ---------- 诊断消息（2.2.33 · P1）----------
+# 合并 runspace 的 diag 节点与低频线程快照，补 missing 原因码与 state，1 Hz 推给网络页。
+# 口径：拿不到的字段保持 null（UI 显示「—」），绝不填 0。
+function Send-NetDiag {
+    if (-not $script:NetDiagLatest) { return }
+    $lf = $script:NetDiagLF
+    $ifsOut = @()
+    foreach ($ifi in @($script:NetDiagLatest.ifs)) {
+        $mtu = $null
+        try {
+            if ($lf -and $lf.mtu) {
+                $p = $lf.mtu.PSObject.Properties[[string]$ifi.ifIndex]
+                if ($p) { $mtu = [int]$p.Value }
+            }
+        } catch { }
+        $ifsOut += @{
+            ifIndex     = $ifi.ifIndex
+            name        = $ifi.name
+            kind        = $ifi.kind
+            status      = $ifi.status
+            mtu         = $mtu
+            linkSpeedBps= $ifi.linkSpeedBps
+            utilPct     = $ifi.utilPct
+            utilPeak    = $ifi.utilPeak
+            utilAvg     = $ifi.utilAvg
+            over70      = $ifi.over70
+            over85      = $ifi.over85
+            recvBps     = $ifi.recvBps
+            sentBps     = $ifi.sentBps
+            recvDiscard = $ifi.recvDiscard
+            sentDiscard = $ifi.sentDiscard
+            recvErr     = $ifi.recvErr
+            sentErr     = $ifi.sentErr
+        }
+    }
+    $h = $script:NetDiagLatest.host
+    $hostOut = @{
+        retransRate        = $h.retransRate
+        tcpTimeoutsDelta   = $h.tcpTimeoutsDelta
+        tcpTimeoutsTotal   = $h.tcpTimeoutsTotal
+        lossRecoveryDelta  = $h.lossRecoveryDelta
+        dupSegDelta        = $h.dupSegDelta
+        closedWinDelta     = $h.closedWinDelta
+        outsideWinDelta    = $h.outsideWinDelta
+        dpcPerCpu          = @()
+        interruptsPerCpu   = @()
+        qosDropped         = $null
+        lowResRecv         = $null
+    }
+    try {
+        if ($lf) {
+            $hostOut.dpcPerCpu = @($lf.dpcPerCpu)
+            $hostOut.interruptsPerCpu = @($lf.interruptsPerCpu)
+            $hostOut.qosDropped = $lf.qosDropped
+            $hostOut.lowResRecv = $lf.lowResRecv
+        }
+    } catch { }
+    # missing 原因码（UI 走 i18n 映射，不用自由文本）
+    $codeMap = @{
+        retransRate       = 'retrans'
+        tcpTimeoutsDelta  = 'tcpTimeouts'
+        lossRecoveryDelta = 'lossRecovery'
+        dupSegDelta       = 'dupSeg'
+        closedWinDelta    = 'closedWin'
+        outsideWinDelta   = 'outsideWin'
+    }
+    $missing = @()
+    foreach ($k in $codeMap.Keys) {
+        if ($null -eq $hostOut[$k]) { $missing += $codeMap[$k] }
+    }
+    if ($null -eq $hostOut.qosDropped) { $missing += 'qosDropped' }
+    if ($null -eq $hostOut.lowResRecv) { $missing += 'lowRes' }
+    if (@($hostOut.dpcPerCpu).Count -eq 0) { $missing += 'dpc' }
+    $lfHasMtu = $false
+    try { if ($lf -and $lf.mtu -and @($lf.mtu.PSObject.Properties).Count -gt 0) { $lfHasMtu = $true } } catch { }
+    if (-not $lfHasMtu) { $missing += 'mtu' }
+    $st = if ($missing.Count -gt 0) { 'partial' } else { 'ok' }
+    Send-ToUi @{
+        type    = 'netDiag'
+        at      = $script:NetDiagLatest.at
+        ifs     = $ifsOut
+        host    = $hostOut
+        state   = $st
+        missing = $missing
+        window  = @{ points = 300; seconds = 300 }
+    }
+}
+
 # ---------- 托盘图标 ----------
 function Format-NetRateText([double]$Bps) {
     if ($Bps -ge 1MB) { return ('{0:0.0} MB/s' -f ($Bps / 1MB)) }
@@ -958,6 +1175,8 @@ function Start-NetWorker {
         [void]$ps.AddScript($script:NetSampleScript)
         [void]$ps.AddParameter('Queue', $script:NetQueue)
         [void]$ps.AddParameter('StorePath', (Join-Path $script:Root 'src\app\net-store.ps1'))
+        # 诊断纯函数（2.2.33 · P1）：runspace 内 dot-source，与探针共用同一实现
+        [void]$ps.AddParameter('DiagCorePath', (Join-Path $script:Root 'src\app\netdiag-core.ps1'))
         if (-not $script:NetCtl) { $script:NetCtl = @{ stop = $false } }
         $script:NetCtl.stop = $false
         $script:NetCtl.reverseDns = [bool]$script:NetReverseDnsWant
@@ -1003,6 +1222,8 @@ function Invoke-NetTick {
         }
     } catch { }
     $wantUi = $script:NetConsumers.ContainsKey('page')
+    # 诊断页面门控（2.2.33 · P1）：诊断采样只跟网络页走，绝不随 persist 常驻跑
+    try { if ($script:NetCtl) { $script:NetCtl.diag = $wantUi } } catch { }
     $got = $false
     try {
         $raw = $null
@@ -1010,6 +1231,9 @@ function Invoke-NetTick {
             $got = $true
             $sample = $null
             try { $sample = $raw | ConvertFrom-Json } catch { continue }
+            try {
+                if ($sample.PSObject.Properties['diag'] -and $sample.diag) { $script:NetDiagLatest = $sample.diag }
+            } catch { }
             Add-NetSampleToAccum $sample
             Add-NetConnAttribution $sample
             Update-NetUiRatesFromSample $sample
@@ -1041,6 +1265,27 @@ function Invoke-NetTick {
     try {
         if (Get-Command Update-NetAppUsageTick -ErrorAction SilentlyContinue) { Update-NetAppUsageTick }
     } catch { }
+    # 诊断（2.2.33 · P1）：取低频快照 + 1 Hz 推送（页面关闭时 $wantUi 为 false，自动停）
+    try {
+        if (Get-Command Update-NetDiagLF -ErrorAction SilentlyContinue) { Update-NetDiagLF }
+    } catch { }
+    # 诊断系统工具（2.2.35 · P2）：异步 runspace 的结果在这里收尾并推 UI
+    try {
+        if (Get-Command Update-NetDiagToolJob -ErrorAction SilentlyContinue) { Update-NetDiagToolJob }
+    } catch { }
+    # 连接级深度诊断（2.2.36 · P3）：1 Hz 读 EStats，页面关闭时由 Set-NetConsumer 停掉
+    try {
+        if (Get-Command Update-NetDiagEStats -ErrorAction SilentlyContinue) { Update-NetDiagEStats }
+    } catch { }
+    # 吞吐压测（2.2.37 · P4）：1 Hz 取 iperf3 结果并收尾
+    try {
+        if (Get-Command Update-NetDiagIperfJob -ErrorAction SilentlyContinue) { Update-NetDiagIperfJob }
+    } catch { }
+    if ($wantUi) {
+        try {
+            if (Get-Command Send-NetDiag -ErrorAction SilentlyContinue) { Send-NetDiag }
+        } catch { }
+    }
 }
 
 function Send-NetCaps {
@@ -1082,9 +1327,25 @@ function Set-NetConsumer([string]$Key, [bool]$On) {
             Send-NetTotals
             # 应用用量（2.2.25）：打开页面先推一次状态，随后由 tick 决定是否起会话
             if (Get-Command Send-NetAppUsage -ErrorAction SilentlyContinue) { Send-NetAppUsage }
+            # 深度诊断（2.2.36 · P3）：页面重开时把当前状态/连接表补推一次
+            if (Get-Command Send-NetDiagEStatsMsg -ErrorAction SilentlyContinue) { Send-NetDiagEStatsMsg }
+            # 诊断低频采样（2.2.33 · P1）：随网络页开/关，不随 persist 常驻
+            if ($On) {
+                if (Get-Command Start-NetDiagLowFreq -ErrorAction SilentlyContinue) { Start-NetDiagLowFreq }
+            } else {
+                if (Get-Command Stop-NetDiagLowFreq -ErrorAction SilentlyContinue) { Stop-NetDiagLowFreq }
+            }
         }
     } else {
         [void]$script:NetConsumers.Remove($Key)
+        # 页面离开：深度诊断必须逐连接禁用，避免后台残留采集（2.2.36 · P3）
+        if ($Key -eq 'page' -and (Get-Command Stop-NetDiagEStats -ErrorAction SilentlyContinue)) {
+            try { Stop-NetDiagEStats -Silent } catch { }
+        }
+        # 页面离开：正在跑的压测一并结束（不留孤儿 iperf3 进程，2.2.37 · P4）
+        if ($Key -eq 'page' -and (Get-Command Stop-NetDiagIperfJob -ErrorAction SilentlyContinue)) {
+            try { Stop-NetDiagIperfJob -Silent } catch { }
+        }
         if ($script:NetConsumers.Count -eq 0) { Stop-NetSampler }
     }
 }

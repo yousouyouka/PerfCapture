@@ -220,4 +220,6 @@
 }
 .rep-note.warn { color: var(--warn); }
 .rep-note.bad { color: var(--bad); }
+/* 2.2.29：对比面板的采集元数据，比结论文字更弱，避免抢注意力 */
+.rep-cmp-meta { color: var(--faint); font-size: 0.62rem; margin-top: 0.2rem; }
 .rep-diff { margin: 0.35rem 0 0; padding-left: 1rem; font-size: 0.66rem; color: var(--muted); line-height: 1.7; }

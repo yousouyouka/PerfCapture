@@ -991,6 +991,14 @@ if ($null -ne $fps.dl -and $null -ne $out.fps -and [double]$out.fps -gt 0) {
             $fps.ftWin.Clear(); $fps.ftWinSec = 0.0
             $fps.dlWin.Clear()
         }
+        # 2.2.32：必须同步清 $out —— 上面 972/979/981 行已把旧值填进 $out，
+        # 这里只清 $fps 内部状态会让每轮仍推送最后一次成功的旧值，界面帧率/1%L 冻结不动。
+        # 清成 null 后界面显示「—」，如实反映"当前没有帧"，而不是展示十分钟前的数字。
+        $out.fps = $null
+        $out.fpsLow1 = $null
+        $out.rlat = $null
+        $out.pcl = $null
+        $out.fpsTarget = $fps.target
         if (-not $fps.err) { $fps.err = '流式采样停摆：超过 8 秒没有新帧' }
     }
 # 失败现场：只在「出过问题」时带上，宿主负责去重记日志（同一个错误不会每秒刷一条）

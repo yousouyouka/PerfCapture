@@ -17,7 +17,11 @@ $script:KnownCommands = @('ready', 'refreshProcs', 'saveSettings', 'openReports'
     # 2.2.9：清除流量提醒记录（达到阈值会重新提醒）
     'resetNetAlerts',
     # 2.2.11：webhook 测试消息
-    'testWebhook')
+    'testWebhook',
+    # 2.2.35 · P2：网络诊断系统工具（tracert/pathping/rtt/pmtu/wlan，异步 runspace）
+    # 2.2.36 · P3：连接级 EStats 深度诊断（需管理员，仅内存）
+    # 2.2.37 · P4：iperf3 吞吐压测（工具型扩展，异步 runspace）
+    'netDiagTool', 'netDiagEStats', 'netDiagIperf')
 
 function Handle-UiMessage($msg) {
     if ($null -eq $msg -or -not $msg.cmd) { return }
@@ -67,6 +71,24 @@ function Handle-UiMessage($msg) {
     if ($msg.cmd -in @('reportsList', 'reportDetail', 'reportCompare', 'reportOpenFile', 'reportDelete')) {
         try { Invoke-ReportCommand $msg }
         catch { Write-AppLog ('报告库命令执行失败: ' + $_.Exception.Message) 'WARN' }
+        return
+    }
+    # 网络诊断工具（2.2.35 · P2，宿主侧在 netdiag-tools.ps1；异步，不阻塞消息泵）
+    if ($msg.cmd -eq 'netDiagTool') {
+        try { Invoke-NetDiagToolCommand $msg }
+        catch { Write-AppLog ('网络诊断工具命令失败: ' + $_.Exception.Message) 'WARN' }
+        return
+    }
+    # 连接级深度诊断（2.2.36 · P3，宿主侧在 netdiag-estats.ps1）
+    if ($msg.cmd -eq 'netDiagEStats') {
+        try { Invoke-NetDiagEStatsCommand $msg }
+        catch { Write-AppLog ('深度诊断命令失败: ' + $_.Exception.Message) 'WARN' }
+        return
+    }
+    # 吞吐压测（2.2.37 · P4，宿主侧在 netdiag-iperf.ps1）
+    if ($msg.cmd -eq 'netDiagIperf') {
+        try { Invoke-NetDiagIperfCommand $msg }
+        catch { Write-AppLog ('iperf3 压测命令失败: ' + $_.Exception.Message) 'WARN' }
         return
     }
     try {
@@ -268,6 +290,19 @@ function Stop-Capture {
     if (Get-Command Resume-NetAppUsageAfterCapture -ErrorAction SilentlyContinue) { Resume-NetAppUsageAfterCapture }
 }
 
+# 2.2.39: host-scope session cleanup. The realtime worker's cleanup function lives
+# inside a here-string and is not visible here; keep this copy in host scope.
+function Clear-CaptureFrameSessions {
+    try {
+        $lm = Join-Path $env:SystemRoot 'System32\logman.exe'
+        $q = (& $lm query -ets 2>&1 | Out-String)
+        foreach ($m in [regex]::Matches($q, '(?m)^(PerfCaptureLive\S*|PresentMon\S*)\s+')) {
+            $n = $m.Groups[1].Value
+            if ($n) { & $lm stop $n -ets 2>&1 | Out-Null }
+        }
+    } catch { Write-AppLog ('清理残留帧会话失败: ' + $_.Exception.Message) 'WARN' }
+}
+
 function Start-Capture($msg) {
     if ($script:Job) { return }
     if (-not (Test-Path $script:Engine)) {
@@ -303,6 +338,9 @@ function Start-Capture($msg) {
         try { Stop-MetricsSampler } catch { }
         Write-AppLog '开始采集：已暂停实时监控（PresentMon 会话互斥）'
     }
+    # 2.2.39：调用宿主作用域的清理函数；不再依赖实时监控 worker 内的同名清理函数。
+    try { Clear-CaptureFrameSessions }
+    catch { Write-AppLog ('开始采集：清理残留帧会话失败: ' + $_.Exception.Message) 'WARN' }
     # 应用用量（2.2.25）：采集期间暂停 KNET 实时会话，避免与报告级 ETW 叠加负载影响帧率
     if (Get-Command Suspend-NetAppUsageForCapture -ErrorAction SilentlyContinue) { Suspend-NetAppUsageForCapture }
 

@@ -23,7 +23,8 @@ $form.Size = New-Object System.Drawing.Size(1180, 780)
 $wv = New-Object Microsoft.Web.WebView2.WinForms.WebView2
 $wv.Dock = [System.Windows.Forms.DockStyle]::Fill
 $form.Controls.Add($wv)
-$env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $work 'profile'
+$udf = Join-Path $work 'profile'
+$env:WEBVIEW2_USER_DATA_FOLDER = $udf
 
 function Await-Task($task, [int]$TimeoutMs) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -51,7 +52,10 @@ function Exec([string]$Js) {
 Write-Host '== 更新公告精简回归 ==' -ForegroundColor Cyan
 try {
     $form.Show()
-    $t = $wv.EnsureCoreWebView2Async($null)
+    $envTask = [Microsoft.Web.WebView2.Core.CoreWebView2Environment]::CreateAsync($null, $udf, $null)
+    if (-not (Await-Task $envTask 30000)) { throw 'WebView2 环境初始化超时' }
+    $coreEnv = $envTask.GetAwaiter().GetResult()
+    $t = $wv.EnsureCoreWebView2Async($coreEnv)
     if (-not (Await-Task $t 30000)) { throw 'WebView2 init timeout' }
     [void]$t.GetAwaiter().GetResult()
     $idxPath = Join-Path $root 'ui\index.html'

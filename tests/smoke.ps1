@@ -690,11 +690,12 @@ $reg       = $regJson | ConvertFrom-Json
 if (@($reg.extensions).Count -lt 1) { Bad 'extensions.json 没有任何扩展条目' }
 $published = @($reg.extensions | Where-Object { $_.available -eq $true })
 # 2.2.14 批次 E：可安装扩展 = RTSS（external-shm）+ TrafficMonitor（display-tool / portable）。
-# 内置能力没有 package、不参与供应层/看护；不得出现第三个可安装扩展。
+# 2.2.37 · P4：新增 iperf3-tool（measurement-tool / portable / verifyKind=file）。
+# 内置能力没有 package、不参与供应层/看护；除此之外不得出现第四个可安装扩展。
 $pubReal = @($published | Where-Object { -not $_.builtin })
 $realIds = @($pubReal | ForEach-Object { [string]$_.id } | Sort-Object)
-if ($realIds.Count -ne 2 -or ($realIds -join ',') -ne 'rtss-shm,traffic-monitor') {
-    Bad "available=true 的可安装扩展应为 rtss-shm + traffic-monitor，实际：$($realIds -join ',')"
+if ($realIds.Count -ne 3 -or ($realIds -join ',') -ne 'iperf3-tool,rtss-shm,traffic-monitor') {
+    Bad "available=true 的可安装扩展应为 iperf3-tool + rtss-shm + traffic-monitor，实际：$($realIds -join ',')"
 }
 if ($pubReal.Count -eq 1 -and ($pubReal[0].mode -ne 'external-shm' -or -not $pubReal[0].shmName)) {
     Bad 'RTSS 应为 external-shm 模式且声明 shmName（不捆绑 payload）'
@@ -766,7 +767,7 @@ foreach ($key in 'watchdogRestartFailed', 'watchdogFailed') {
     if ($n -ne 3) { Bad "i18n 缺 extensions.reason.$key（需 3 语，实际 $n）" }
 }
 $pubPkg = @($published | Where-Object { $_.package -and $_.package.kind -eq 'nsis-zip' })
-if ($pubPkg.Count -ne 2) { Bad "已发布的两个可安装扩展都必须声明 package（实际 $($pubPkg.Count)）" }
+if ($pubPkg.Count -ne 3) { Bad "已发布的三个可安装扩展都必须声明 package（实际 $($pubPkg.Count)）" }
 foreach ($entry in $pubPkg) {
     $pkg = $entry.package
     $label = [string]$entry.id
@@ -777,6 +778,11 @@ foreach ($entry in $pubPkg) {
     if ([bool]$pkg.allowLocalSource) { Bad "$label 生产 package.allowLocalSource 必须为 false（本地源仅供探针）" }
     if ($label -eq 'rtss-shm') {
         if (-not $pkg.installArgs -or -not [bool]$pkg.elevateInstall) { Bad 'RTSS 需 installArgs 且 elevateInstall=true（用户已接受一次 UAC）' }
+    } elseif ($label -eq 'iperf3-tool') {
+        # 2.2.37 · P4 工具型：便携铺副本、不启动常驻进程、不提权、不依赖 Authenticode
+        if ($pkg.installerKind -ne 'portable' -or $pkg.verifyKind -ne 'file') { Bad 'iperf3-tool 需 portable + verifyKind=file' }
+        if ([bool]$pkg.elevateInstall -or [bool]$pkg.requireSignature) { Bad 'iperf3-tool 不得提权或依赖签名校验' }
+        if (-not $pkg.pageUrl) { Bad 'iperf3-tool 缺官方下载页（网络不通时的兜底）' }
     } else {
         # 2.2.14 展示型便携包：不跑安装器、不提权、不依赖 Authenticode，以归档哈希为准
         if ($pkg.installerKind -ne 'portable' -or $pkg.verifyKind -ne 'process') { Bad 'TrafficMonitor 需 portable + process 校验' }
@@ -1049,7 +1055,7 @@ foreach ($nid in 'netKeepDays', 'netAlertIfRows', 'netAlertReset', 'net.alertRes
 $iNet = $idx.IndexOf('js/network.js')
 $iMain = $idx.IndexOf('js/main.js')
 if ($iNet -lt 0 -or $iMain -lt 0 -or $iNet -gt $iMain) { Bad 'network.js 必须在 main.js 之前加载' }
-foreach ($nk in 'nav.network', 'net.title', 'net.stateOn', 'net.stateOff', 'net.totalRecv', 'net.totalSent', 'net.totals', 'net.kind.wifi', 'net.kind.virtual', 'net.status.Up', 'net.caliber', 'net.alertHint', 'net.today', 'net.histTitle', 'net.histDays', 'net.histMonths', 'net.histEmpty', 'settings.net', 'settings.netAlert', 'settings.netAlertHint', 'settings.netDay', 'settings.netMonth', 'settings.hotkeysHint2', 'net.connTitle', 'net.colProc', 'net.colRemote', 'net.colSvc', 'net.connEmpty', 'settings.netDns', 'settings.netDnsHint', 'net.exportCsv', 'net.exportJson', 'net.exportNoteEmpty', 'net.exportNoteDone', 'net.exportNoteFail', 'net.keepDays', 'net.alertIfTitle', 'net.alertIfHint', 'net.alertIfEmpty', 'net.alertReset', 'net.alertResetNote', 'net.alertResetHint', 'net.colIf', 'net.connIfUnknown', 'settings.webhook', 'settings.webhookHint', 'settings.webhookCapture', 'settings.webhookNet', 'settings.webhookOk', 'settings.webhookFail', 'net.bgToggle', 'net.bgOff', 'net.bgOn', 'net.bgStale', 'net.bgDead', 'net.bgHint', 'net.appTitle', 'net.appOff', 'net.appPaused', 'net.appNoData', 'net.appNeedAdmin', 'net.appOther', 'net.appNote', 'net.appLost', 'net.range', 'net.rangePick', 'net.rangeLast7', 'net.rangeLast30', 'net.rangeThisMonth', 'net.rangeLast90', 'net.rangeApply', 'net.rangeSpanLimit', 'net.calW0', 'net.calW6', 'net.ifFilter', 'net.ifAll', 'net.ifUnavailable', 'capture.item.nettraffic', 'report.net.title', 'report.net.unable') {
+foreach ($nk in 'nav.network', 'net.title', 'net.stateOn', 'net.stateOff', 'net.totalRecv', 'net.totalSent', 'net.totals', 'net.kind.wifi', 'net.kind.virtual', 'net.status.Up', 'net.caliber', 'net.alertHint', 'net.today', 'net.histTitle', 'net.histDays', 'net.histMonths', 'net.histEmpty', 'settings.net', 'settings.netAlert', 'settings.netAlertHint', 'settings.netDay', 'settings.netMonth', 'settings.hotkeysHint2', 'net.connTitle', 'net.colProc', 'net.colRemote', 'net.colSvc', 'net.connEmpty', 'settings.netDns', 'settings.netDnsHint', 'net.exportCsv', 'net.exportJson', 'net.exportNoteEmpty', 'net.exportNoteDone', 'net.exportNoteFail', 'net.keepDays', 'net.alertIfTitle', 'net.alertIfHint', 'net.alertIfEmpty', 'net.alertReset', 'net.alertResetNote', 'net.alertResetHint', 'net.colIf', 'net.connIfUnknown', 'settings.webhook', 'settings.webhookHint', 'settings.webhookCapture', 'settings.webhookNet', 'settings.webhookOk', 'settings.webhookFail', 'net.bgToggle', 'net.bgOff', 'net.bgOn', 'net.bgStale', 'net.bgDead', 'net.bgHint', 'net.appTitle', 'net.appOff', 'net.appPaused', 'net.appNoData', 'net.appNeedAdmin', 'net.appOther', 'net.appNote', 'net.appLost', 'netdiag.title', 'netdiag.util', 'netdiag.retrans', 'netdiag.timeouts', 'netdiag.caliber', 'netdiag.partial', 'netdiag.m.qosDropped', 'netdiag.m.mtu', 'netdiag.toolRun', 'netdiag.toolBuiltin', 'netdiag.err.badTarget', 'netdiag.wlan.ssid', 'netdiag.lowRes', 'net.range', 'net.rangePick', 'net.rangeLast7', 'net.rangeLast30', 'net.rangeThisMonth', 'net.rangeLast90', 'net.rangeApply', 'net.rangeSpanLimit', 'net.calW0', 'net.calW6', 'net.ifFilter', 'net.ifAll', 'net.ifUnavailable', 'capture.item.nettraffic', 'report.net.title', 'report.net.unable') {
     $n2 = ([regex]::Matches($i18nText, [regex]::Escape("'" + $nk + "':"))).Count
     if ($n2 -lt 3) { Bad "i18n 缺 $nk（三语都要有，现仅 $n2 处）" }
 }
@@ -1061,13 +1067,28 @@ $setTxt2 = Get-Content (Join-Path $root 'src\app\20-Settings.ps1') -Raw -Encodin
 if ($setTxt2 -match "'netAppUsage'" -and $setTxt2 -match 'netAppUsage = \$true') { Ok '设置层 netAppUsage 默认开启（2.2.26）' } else { Bad '设置层 netAppUsage 未默认开启' }
 $capTxt2 = Get-Content (Join-Path $root 'src\app\60-Capture.ps1') -Raw -Encoding UTF8
 if ($capTxt2 -match 'netAppUsage' -and $capTxt2 -match 'Suspend-NetAppUsageForCapture' -and $capTxt2 -match 'Resume-NetAppUsageAfterCapture') { Ok '采集互斥已接线（暂停/恢复）' } else { Bad '采集互斥未接线' }
+# 2.2.39：清理函数必须在宿主作用域定义，不能再误调用 worker here-string 内的 Clear-FpsSessions
+if ($capTxt2 -match 'function Clear-CaptureFrameSessions' -and ([regex]::Matches($capTxt2, 'Clear-CaptureFrameSessions')).Count -ge 2 -and $capTxt2 -notmatch 'Clear-FpsSessions') { Ok '宿主作用域已定义并调用帧会话清理（2.2.39）' } else { Bad '宿主会话清理函数未定义或仍调用 worker 内函数' }
+$engPs38 = Get-Content (Join-Path $root 'src\engine\Measure-GamePerf.ps1') -Raw -Encoding UTF8
+if ($engPs38 -match 'function Clear-StaleFrameSessions' -and ([regex]::Matches($engPs38, 'Clear-StaleFrameSessions')).Count -ge 4) { Ok '引擎启动前/失败后/正常结束均清理帧会话（2.2.38）' } else { Bad '引擎残留帧会话清理未接线' }
+if ($engPs38 -match 'presentmon-engine-stderr\.txt' -and $engPs38 -match 'RedirectStandardError') { Ok 'PresentMon stderr 已落文件（2.2.38）' } else { Bad 'PresentMon stderr 未重定向' }
+if ($engPs38 -match '\$netBlock\.top\s*=\s*\$netProc\.ToArray\(\)' -and $engPs38 -notmatch '@\(\$netProc\)') { Ok '网络列表全部改用 List API，无数组化残留（2.2.40）' } else { Bad '引擎仍存在 @($netProc) 泛型列表数组化' }
 $mainTxt2 = Get-Content (Join-Path $root 'src\app\90-Main.ps1') -Raw -Encoding UTF8
 if ($mainTxt2 -match 'Flush-NetAppUsageOnExit') { Ok '退出时停会话并落盘' } else { Bad '退出未接 Flush-NetAppUsageOnExit' }
 $idxTxt2 = Get-Content (Join-Path $root 'ui\index.html') -Raw -Encoding UTF8
 if ($idxTxt2 -notmatch 'chkNetAppUsage' -and $idxTxt2 -match 'netAppRange') { Ok '应用用量无独立开关（2.2.26），随后台累计控制' } else { Bad '应用用量仍保留独立开关' }
 # 2.2.26：网卡卡片必须在合计区之前
 $iIfs = $idxTxt2.IndexOf('id="netIfs"'); $iTotal = $idxTxt2.IndexOf('class="net-total"')
-if ($iIfs -ge 0 -and $iTotal -ge 0 -and $iIfs -lt $iTotal) { Ok 'wifi/以太网卡片在上下行合计上方' } else { Bad '网卡卡片位置不在合计上方' }
+if ($iIfs -ge 0 -and $iTotal -ge 0 -and $iIfs -lt $iTotal) { Ok 'wifi/以太网卡片在今日/区间区上方' } else { Bad '网卡卡片位置不在汇总区上方' }
+# 2.2.30：顶部「下行合计/上行合计/累计流量」三格已删除，融合进每块网卡卡片
+foreach ($gone in @('netTotalRecv', 'netTotalSent', 'netTotalAcc')) {
+  if ($idxTxt2 -match ('id="' + $gone + '"')) { Bad "顶部 $gone 三格未删除（已融合进网卡卡片）" }
+}
+if ($idxTxt2 -notmatch 'id="netTotalRecv"' -and $idxTxt2 -notmatch 'id="netTotalSent"' -and $idxTxt2 -notmatch 'id="netTotalAcc"') { Ok '顶部三格已删除（今日/区间/筛选保留）' }
+if ($idxTxt2 -match 'id="netToday"' -and $idxTxt2 -match 'id="netRange"' -and $idxTxt2 -match 'id="netIfFilter"') { Ok '今日/区间/网卡筛选三格保留' } else { Bad '今日/区间/筛选格被误删' }
+# 2.2.30：应用用量增量即落盘（去掉 30 秒节流）
+$appPs2 = Get-Content (Join-Path $root 'src\app\38-NetAppUsage.ps1') -Raw -Encoding UTF8
+if ($appPs2 -match 'if \(\$script:NetAppDirty\) \{ \[void\]\(Save-NetAppUsageFile\) \}') { Ok '应用用量有增量即落盘（界面 1-2 秒更新）' } else { Bad '应用用量仍保留 30 秒落盘节流' }
 $jsTxt2 = Get-Content (Join-Path $root 'ui\js\bridge.js') -Raw -Encoding UTF8
 if ($jsTxt2 -match "case 'netAppUsage'") { Ok 'bridge 转发 netAppUsage' } else { Bad 'bridge 未转发 netAppUsage' }
 # 2.2.26：后台代理需管理员权限以跑 KNET ETW；应用用量随代理常驻并在退出前落盘
@@ -1077,6 +1098,92 @@ $agentTxt2 = Get-Content (Join-Path $root 'src\agent\net-agent.ps1') -Raw -Encod
 if ($agentTxt2 -match '38-NetAppUsage.ps1' -and $agentTxt2 -match 'Update-NetAppUsageTick' -and $agentTxt2 -match 'Stop-NetAppUsage -Flush') {
     Ok '后台代理集成应用用量（tick 采样 + 退出落盘）'
 } else { Bad '后台代理未集成应用用量' }
+
+# ---------- 5n-1c. 网络诊断（2.2.33 · P1）契约 ----------
+foreach ($ndf in 'src\app\netdiag-core.ps1', 'src\app\netdiag-lowfreq.ps1', 'src\app\netdiag-tools.ps1', 'ui\js\netdiag.js', 'ui\css\netdiag.css', 'tests\probe-netdiag-sources.ps1', 'tests\probe-netdiag-tools.ps1', 'tests\probe-netdiag-ui.js', 'tests\probe-netdiag-bridge.js') {
+    if (-not (Test-Path (Join-Path $root $ndf))) { Bad "缺少网络诊断文件 $ndf" }
+}
+$entryTxt3 = Get-Content (Join-Path $root 'src\PerfCapture.ps1') -Raw -Encoding UTF8
+if ($entryTxt3 -match 'netdiag-lowfreq\.ps1') { Ok '入口已登记 netdiag-lowfreq.ps1' } else { Bad '入口未登记 netdiag-lowfreq.ps1' }
+if ($entryTxt3 -match 'netdiag-tools\.ps1') { Ok '入口已登记 netdiag-tools.ps1' } else { Bad '入口未登记 netdiag-tools.ps1' }
+$netTxt3 = Get-Content (Join-Path $root 'src\app\36-NetMetrics.ps1') -Raw -Encoding UTF8
+if ($netTxt3 -notmatch 'DiagCorePath') { Bad '36 未传 DiagCorePath（诊断纯函数没有进入采样 runspace）' }
+if ($netTxt3 -notmatch "type\s*=\s*'netDiag'") { Bad '36 缺 netDiag 推送' }
+if ($netTxt3 -notmatch '\$script:NetCtl\.diag = \$wantUi') { Bad '诊断缺页面门控（会随 persist 常驻跑）' }
+$idxTxt3 = Get-Content (Join-Path $root 'ui\index.html') -Raw -Encoding UTF8
+if ($idxTxt3 -notmatch 'data-collapse="netDiag"') { Bad 'index.html 缺网络诊断折叠卡' }
+if ($idxTxt3 -notmatch 'js/netdiag\.js\?v=' -or $idxTxt3 -notmatch 'css/netdiag\.css\?v=') { Bad 'index.html 未登记 netdiag.js/css' }
+$iNdx = $idxTxt3.IndexOf('js/network.js?v='); $iNdg = $idxTxt3.IndexOf('js/netdiag.js?v=')
+if ($iNdx -lt 0 -or $iNdg -lt 0 -or $iNdg -lt $iNdx) { Bad 'netdiag.js 必须在 network.js 之后加载' }
+$brTxt3 = Get-Content (Join-Path $root 'ui\js\bridge.js') -Raw -Encoding UTF8
+if ($brTxt3 -notmatch "case 'netDiag'") { Bad 'bridge.js 缺 netDiag 分发（消息会被静默丢弃）' }
+if ($brTxt3 -notmatch "case 'netDiagTool'") { Bad 'bridge.js 缺 netDiagTool 分发（工具结果会被丢弃）' }
+$capTxt3 = Get-Content (Join-Path $root 'src\app\60-Capture.ps1') -Raw -Encoding UTF8
+if ($capTxt3 -notmatch "'netDiagTool'") { Bad 'KnownCommands 缺 netDiagTool（命令会被拒绝）' }
+if ($capTxt3 -notmatch 'Invoke-NetDiagToolCommand') { Bad '60-Capture 缺 netDiagTool 分发分支' }
+$toolsTxt3 = Get-Content (Join-Path $root 'src\app\netdiag-tools.ps1') -Raw -Encoding UTF8
+if ($toolsTxt3 -notmatch 'Test-NetDiagTarget') { Bad '工具层缺目标白名单' }
+if ($toolsTxt3 -notmatch 'ProcessStartInfo') { Bad '工具层未用 ProcessStartInfo（可能拼 shell 命令）' }
+$lfTxt3 = Get-Content (Join-Path $root 'src\app\netdiag-lowfreq.ps1') -Raw -Encoding UTF8
+if ($lfTxt3 -notmatch 'Low Resource') { Bad '低频采样缺低资源丢包指示（2.2.35 · P2）' }
+if ($idxTxt3 -notmatch 'id="netDiagToolRun"' -or $idxTxt3 -notmatch 'id="netDiagToolSel"') { Bad 'index.html 缺诊断工具条' }
+$ndSrc = Get-Content (Join-Path $root 'ui\js\netdiag.js') -Raw -Encoding UTF8
+if ($ndSrc -match 'setInterval') { Bad 'netdiag.js 不允许自建定时器（刷新由宿主推送驱动）' }
+if ($ndSrc -match 'XMLHttpRequest|fetch\(') { Bad 'netdiag.js 不允许发网络请求' }
+
+# ---------- 5n-1d. 连接级深度诊断（2.2.36 · P3）契约 ----------
+foreach ($edf in 'src\app\netdiag-estats.ps1', 'tests\probe-netdiag-estats.ps1') {
+    if (-not (Test-Path (Join-Path $root $edf))) { Bad "缺少深度诊断文件 $edf" }
+}
+if ($entryTxt3 -match 'netdiag-estats\.ps1') { Ok '入口已登记 netdiag-estats.ps1' } else { Bad '入口未登记 netdiag-estats.ps1' }
+$estTxt = Get-Content (Join-Path $root 'src\app\netdiag-estats.ps1') -Raw -Encoding UTF8
+if ($estTxt -notmatch 'SetPerTcp6ConnectionEStats' -or $estTxt -notmatch 'GetPerTcp6ConnectionEStats') { Bad 'EStats 缺 IPv6 入口（Get/SetPerTcp6ConnectionEStats）' }
+if ($estTxt -notmatch 'ref rw, 0, 1, 0') { Bad 'EStats Set 调用缺 RwVersion/RwSize/Offset（漏掉会栈错位返回 50）' }
+if ($estTxt -notmatch 'MaskData') { Bad 'EStats 缺类型掩码（未启用类型的 ROD 是垃圾内存，必须跳过）' }
+if ($estTxt -match 'Set-Content|Out-File|Add-Content') { Bad '深度诊断模块不允许写文件（隐私：不落盘）' }
+if ($estTxt -notmatch 'Test-NetDiagEStatsAdmin') { Bad '深度诊断缺管理员判定（需如实回报 notElevated）' }
+if ($capTxt3 -notmatch "'netDiagEStats'") { Bad 'KnownCommands 缺 netDiagEStats（命令会被拒绝）' }
+if ($capTxt3 -notmatch 'Invoke-NetDiagEStatsCommand') { Bad '60-Capture 缺 netDiagEStats 分发分支' }
+if ($brTxt3 -notmatch "case 'netDiagEStats'") { Bad 'bridge.js 缺 netDiagEStats 分发（状态/数据会被丢弃）' }
+if ($idxTxt3 -notmatch 'id="netDiagDeepStart"' -or $idxTxt3 -notmatch 'id="netDiagDeepTable"') { Bad 'index.html 缺深度诊断块' }
+foreach ($dk in 'netdiag.deepTitle', 'netdiag.deepStart', 'netdiag.deepStop', 'netdiag.deepNote') {
+    $dn = ([regex]::Matches($i18nText, [regex]::Escape("'" + $dk + "':"))).Count
+    if ($dn -lt 3) { Bad "i18n 缺 $dk（三语都要有，现仅 $dn 处）" }
+}
+if ($netTxt3 -notmatch 'Update-NetDiagEStats') { Bad '36 未在采样 tick 里驱动深度诊断读取' }
+if ($netTxt3 -notmatch 'Stop-NetDiagEStats') { Bad '36 缺页面离开/停采样时的逐连接 disable' }
+if ($mainTxt2 -notmatch 'Stop-NetDiagEStats') { Bad '90-Main 退出时未 disable EStats（会留下残留）' }
+
+# ---------- 5n-1e. iperf3 压测与诊断向导（2.2.37 · P4） ----------
+foreach ($idf in 'src\app\netdiag-iperf.ps1', 'tests\probe-netdiag-iperf.ps1') {
+    if (-not (Test-Path (Join-Path $root $idf))) { Bad "缺少 iperf3 压测文件 $idf" }
+}
+if ($entryTxt3 -match 'netdiag-iperf\.ps1') { Ok '入口已登记 netdiag-iperf.ps1' } else { Bad '入口未登记 netdiag-iperf.ps1' }
+$iperfTxt = Get-Content (Join-Path $root 'src\app\netdiag-iperf.ps1') -Raw -Encoding UTF8
+if ($iperfTxt -notmatch 'Set-Content|Out-File|Add-Content|WriteAllText') { Ok 'iperf 模块不写文件（对端地址不落盘）' } else { Bad 'iperf 模块出现文件写入' }
+$badTargetLog = @()
+foreach ($line in ($iperfTxt -split "`r?`n")) {
+    if ($line -match 'Write-AppLog' -and $line -match '\$t\b|\$Target\b') { $badTargetLog += $line.Trim() }
+}
+if ($badTargetLog.Count -eq 0) { Ok 'iperf 日志不含对端地址' } else { Bad ('iperf 日志含对端地址: ' + ($badTargetLog -join ' | ')) }
+if ($iperfTxt -match 'Invoke-NetDiagProcess') { Ok 'iperf 复用统一子进程读法（内存读输出）' } else { Bad 'iperf 未复用 Invoke-NetDiagProcess' }
+if ($iperfTxt -notmatch 'Test-NetDiagTarget') { Bad 'iperf 缺目标白名单' }
+if ($capTxt3 -notmatch "'netDiagIperf'") { Bad 'KnownCommands 缺 netDiagIperf（命令会被拒绝）' }
+if ($capTxt3 -notmatch 'Invoke-NetDiagIperfCommand') { Bad '60-Capture 缺 netDiagIperf 分发分支' }
+if ($brTxt3 -notmatch "case 'netDiagIperf'") { Bad 'bridge.js 缺 netDiagIperf 分发（结果会被丢弃）' }
+if ($idxTxt3 -notmatch 'id="netDiagIperfRun"' -or $idxTxt3 -notmatch 'id="netDiagWizardBody"') { Bad 'index.html 缺压测区或诊断向导' }
+if ($netTxt3 -notmatch 'Update-NetDiagIperfJob' -or $netTxt3 -notmatch 'Stop-NetDiagIperfJob') { Bad '36 缺压测 tick 或离页停止' }
+if ($mainTxt2 -notmatch 'Stop-NetDiagIperfJob') { Bad '90-Main 退出时未结束压测进程' }
+if ($provPs -notmatch "verifyKind -eq 'file'") { Bad '供应层未支持 verifyKind=file（工具型扩展会卡在启动校验）' }
+if ($provPs -match 'iperf\.fr|3C3DB693') { Bad '供应层硬编码了 iperf 下载信息（应只在 extensions.json）' }
+if ($extHostPs -notmatch 'Stop-NetDiagIperfJob') { Bad '关闭扩展时未结束正在跑的压测' }
+if ($extHostPs -notmatch 'measurement-tool') { Bad '关闭流程未按 mode=measurement-tool 收尾压测' }
+foreach ($ik in 'netdiag.iperfTitle', 'netdiag.iperfRun', 'netdiag.iperfNote', 'netdiag.wizardTitle', 'netdiag.wizard.limit.title', 'netdiag.wizard.conn.how') {
+    $in = ([regex]::Matches($i18nText, [regex]::Escape("'" + $ik + "':"))).Count
+    if ($in -lt 3) { Bad "i18n 缺 $ik（三语都要有，现仅 $in 处）" }
+}
+if ($ndSrc -notmatch 'ConvertFrom-NetDiagIperfJson|netDiagIperf') { Bad 'netdiag.js 未接压测消息' }
+if ($ndSrc -notmatch 'WIZARD') { Bad 'netdiag.js 未实现诊断向导' }
 
 # ---------- 5n-2. 平台覆盖与数据源规则（v2.1.10） ----------
 # 规则先行：没有规则文档就不允许有对应实现（防止「先写功能、后补口径」）
@@ -1442,6 +1549,12 @@ if ($netPs -notmatch 'Write-AppLog ''窗口已从托盘还原''') { Bad '托盘�
 $overlayPs = Get-Content (Join-Path $root 'src\app\55-Overlay.ps1') -Raw -Encoding UTF8
 if ($overlayPs -notmatch '\$script:OverlaySelectableKeys = \$null') { Bad '浮窗可选清单必须懒算（顶层同步会触发 CIM 查询拖慢启动）' }
 if ($overlayPs -notmatch 'function Get-OverlaySelectableKeys') { Bad '缺 Get-OverlaySelectableKeys 懒加载函数' }
+# 2.2.28：浮窗背景/文字透明度解耦（分层窗口逐像素 Alpha），必须保留旧路径回退与纯透明度不重建
+foreach ($need in 'UpdateLayeredWindow', 'AC_SRC_ALPHA', 'function Enable-OverlayLayered', 'function Disable-OverlayLayered',
+                 'function New-OverlayLayeredBitmap', 'Format32bppArgb', '$opacityOnly', 'Set-OverlayLabelInk') {
+    if ($overlayPs -notmatch [regex]::Escape($need)) { Bad "浮窗逐像素 Alpha 缺 $need" }
+}
+if ($overlayPs -notmatch '\$f\.Opacity = \[double\]\$op / 100\.0') { Bad '浮窗透明度改造未保留旧路径回退' }
 if ($netPs -notmatch 'Start-Sleep -Milliseconds 100\s*\r?\n\s*\}') { Bad '网络采样停止检测应使用 100ms 粒度（关闭不再白等 1 秒）' }
 $metricsPs = Get-Content (Join-Path $root 'src\app\35-Metrics.ps1') -Raw -Encoding UTF8
 if ($metricsPs -notmatch 'fpsErr -replace ''\\d\+''') { Bad '实时 FPS 错误日志必须去掉数字再比较（否则每秒刷屏）' }

@@ -66,7 +66,10 @@ assert(rtssMirror && rtssMirror.available === true && rtssMirror.status === 'not
 const tmMirror = data.find(x => x.id === 'traffic-monitor');
 assert(tmMirror && tmMirror.available === true && tmMirror.status === 'notInstalled' && tmMirror.category === 'display',
   'TrafficMonitor 回退镜像已发布且为展示型（批次 E）');
-assert(data.filter(x => x.id !== 'rtss-shm' && x.id !== 'traffic-monitor')
+const ipMirror = data.find(x => x.id === 'iperf3-tool');
+assert(ipMirror && ipMirror.available === true && ipMirror.status === 'notInstalled' && ipMirror.category === 'display',
+  'iperf3 工具回退镜像已发布且为展示型（P4）');
+assert(data.filter(x => x.id !== 'rtss-shm' && x.id !== 'traffic-monitor' && x.id !== 'iperf3-tool')
   .every(x => x.builtin === true || (x.status === 'planned' && x.available !== true)),
   '其余扩展仍是内置能力或规划中（无假状态）');
 
@@ -103,7 +106,7 @@ let oneClickButtons = 0, disabledOthers = 0, plannedButtons = 0;
     walk(c);
   });
 })(list);
-assert(oneClickButtons === 2, 'RTSS 与 TrafficMonitor 显示一键启用按钮（' + oneClickButtons + '）');
+assert(oneClickButtons === 3, 'RTSS / TrafficMonitor / iperf3 显示一键启用按钮（' + oneClickButtons + '）');
 assert(plannedButtons === 0, '没有「后续版本开放」的假发布按钮（' + plannedButtons + '）');
 assert(disabledOthers === 0, '规划中按钮全部禁用、已发布一键按钮可点（防假开关又不误锁）');
 

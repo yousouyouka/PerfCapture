@@ -25,8 +25,12 @@ $script:NetAppLastTick = $null
 $script:NetAppPausedByCapture = $false
 $script:NetAppLost = 0
 $script:NetAppKeepDays = 90
-# 2.2.26：后台代理模式——不看页面是否打开，随代理常驻；应用用量默认开启
-$script:NetAppAgentMode = $false
+# 2.2.26：后台代理模式——不看页面是否打开，随代理常驻；应用用量默认开启。
+# 2.2.29：代理在 dot-source 本模块【之前】设为 $true，顶层不得覆盖！
+# 只在未初始化时填空；宿主入口（PerfCapture.ps1）另有显式 $false 声明。
+# 历史 bug：这里无条件 $false 覆盖了代理的 $true，导致代理 tick 命中「无 page 消费者」
+# 分支提前返回，ETW 消费器从未启动，app-usage.json 停更。
+if ($null -eq $script:NetAppAgentMode) { $script:NetAppAgentMode = $false }
 
 $script:NetAppEtwSource = @'
 using System;
@@ -617,6 +621,11 @@ function Import-NetAppUsageFile {
         return $false
     }
     $script:NetAppDay = $tmp
+    # 2.2.29：代理写盘、宿主只读——用文件最后写入时间反映真实数据新鲜度，
+    # 否则宿主侧 NetAppLastSave 永远为空，界面无法识别「代理停更」。
+    try {
+        $script:NetAppLastSave = (Get-Item -LiteralPath $p).LastWriteTime
+    } catch { }
     return $true
 }
 
@@ -731,6 +740,8 @@ function Send-NetAppUsage {
             state   = [string]$script:NetAppState
             error   = [string]$script:NetAppError
             lost    = [long]$script:NetAppLost
+            # 2.2.29：数据新鲜度——界面据此提示「数据未更新」，避免停更时仍显示正常
+            lastSave = if ($script:NetAppLastSave) { ([datetime]$script:NetAppLastSave).ToString('o') } else { '' }
             ranges  = (Get-NetAppUsageRanges)
         }
     } catch { }
@@ -895,9 +906,9 @@ function Update-NetAppUsageTick {
             }
             $script:NetAppLost = [long]$script:NetAppConsumer.LostEvents
         } catch { }
-        if ($script:NetAppDirty -and (-not $script:NetAppLastSave -or ($now - $script:NetAppLastSave).TotalSeconds -ge 30)) {
-            [void](Save-NetAppUsageFile)
-        }
+        # 2.2.30：有增量即落盘——宿主只读代理写的文件，30 秒节流会让界面 30 秒不变。
+        # 文件仅几 KB，每次非零增量重写一次，界面即可 1–2 秒更新。
+        if ($script:NetAppDirty) { [void](Save-NetAppUsageFile) }
         if ($pageOpen -and -not $agentMode) { Send-NetAppUsage }
     }
 }

@@ -101,17 +101,19 @@ P.handle(s1);
 const cards = ids.netIfs.children;
 ok(cards.length === 3, '三块网卡三张卡', '实际 ' + cards.length);
 ok(ids.netEmpty.hidden === true, '有数据时空状态隐藏');
-ok(ids.netTotalRecv.textContent === '2.5 KB/s', '下行合计只算物理接口（1546+1024=2570 → 2.5 KB/s）', '实际 ' + ids.netTotalRecv.textContent);
-ok(ids.netTotalSent.textContent === '400 B/s', '上行合计不含虚拟网卡', '实际 ' + ids.netTotalSent.textContent);
-/* 2.2.14 批次 B：口径切换只改合计，不改每卡 */
+/* 2.2.30：顶部「下行合计 / 上行合计 / 累计」三格已删除，融合进每块网卡卡片。
+   口径纪律改由卡片内累计值 + scope 标签验证（下方 wifiCard 累计行断言）。 */
+const htmlSrc = require('fs').readFileSync(require('path').join(__dirname, '..', 'ui/index.html'), 'utf8');
+ok(htmlSrc.indexOf('id="netTotalRecv"') < 0, '顶部下行合计格已删除');
+ok(htmlSrc.indexOf('id="netTotalSent"') < 0, '顶部上行合计格已删除');
+ok(htmlSrc.indexOf('id="netTotalAcc"') < 0, '顶部累计流量格已删除');
+ok(htmlSrc.indexOf('id="netToday"') >= 0 && htmlSrc.indexOf('id="netRange"') >= 0 && htmlSrc.indexOf('id="netIfFilter"') >= 0,
+  '今日 / 区间 / 网卡筛选三格保留');
+/* 2.2.14 批次 B：口径切换只改 scope 标签，不改每卡 */
 P.setScope('all');
-ok(ids.netTotalRecv.textContent === '3.3 KB/s' && ids.netTotalSent.textContent === '440 B/s',
-  '切到含虚拟后合计包含 VPN（2570+800 / 400+40）',
-  '实际 ' + ids.netTotalRecv.textContent + ' / ' + ids.netTotalSent.textContent);
 ok(ids.netTotalScope.textContent.indexOf('含虚拟接口合计') >= 0, '合计口径标签随开关切换', ids.netTotalScope.textContent);
 ok(ids.netIfs.children.length === 3, '切口径不增删网卡卡片');
 P.setScope('physical');
-ok(ids.netTotalRecv.textContent === '2.5 KB/s', '切回物理口径恢复原值', ids.netTotalRecv.textContent);
 const wifiCard = cards.find((c) => c.children[0].children[0].textContent === 'WLAN');
 ok(!!wifiCard, '找到 WLAN 卡');
 ok(wifiCard.children[0].children[1].dataset.kind === 'wifi', 'Wi-Fi 徽标 data-kind=wifi');

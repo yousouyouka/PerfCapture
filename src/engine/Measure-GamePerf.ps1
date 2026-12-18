@@ -118,6 +118,20 @@ if (-not $pmExe) {
 $smi = 'C:\Windows\System32\nvidia-smi.exe'
 if (-not (Test-Path $smi)) { Write-Host 'nvidia-smi not found - GPU temp/usage will be NA.' -ForegroundColor Yellow }
 
+# 2.2.38: clear stale frame ETW sessions before a capture. Realtime FPS uses
+# PerfCaptureLive_* and PresentMon uses the default PresentMon session; either may
+# survive a forced kill with no live consumer and block DxgKrnl/DXGI events.
+function Clear-StaleFrameSessions {
+    try {
+        $lm = Join-Path $env:SystemRoot 'System32\logman.exe'
+        $q = (& $lm query -ets 2>&1 | Out-String)
+        foreach ($m in [regex]::Matches($q, '(?m)^(PerfCaptureLive\S*|PresentMon\S*)\s+')) {
+            $n = $m.Groups[1].Value
+            if ($n) { & $lm stop $n -ets 2>&1 | Out-Null }
+        }
+    } catch { }
+}
+
 # ---------------------------------------------------------------- find target process
 $exeBase = [IO.Path]::GetFileNameWithoutExtension($ProcessName)
 $game = $null
@@ -168,7 +182,7 @@ Write-Host ''
 
 # ---------------------------------------------------------------- clear stale ETW session
 & logman stop EndfieldPerf -ets  2>$null | Out-Null
-& logman stop PresentMon  -ets  2>$null | Out-Null
+Clear-StaleFrameSessions
 
 # ---------------------------------------------------------------- net traffic session (2.2.1)
 # 内核网络 ETW：报告级进程归因（Event 10 = 发送 / 11 = 接收，Properties[0]=PID、[1]=字节）。
@@ -724,13 +738,18 @@ if ($resW -gt 0) {
 & logman stop FrameViewService -ets 2>$null | Out-Null
 & logman stop "WPR" -ets 2>$null | Out-Null
 Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(presentmon|PresentMon_x64)$' } | ForEach-Object { try { Stop-Process -Id $_.Id -Force } catch { } }
-& logman stop PresentMon -ets 2>$null | Out-Null
+Clear-StaleFrameSessions
 
 $pmArgs = @('--process_id', "$GamePid", '--output_file', $pmCsv, '--v2_metrics', '--no_console_stats')
 Write-Host ('Capturing ' + $Seconds + ' s ...') -ForegroundColor Green
 $capStartTime = Get-Date
 $netL1Start = Get-NetL1BytesForQuality
-$pmProc = Start-Process $pmExe -ArgumentList $pmArgs -PassThru -WindowStyle Hidden
+# 2.2.38: capture PresentMon's own error output so a session/permission failure is visible.
+$pmErrDir = Join-Path $env:TEMP 'PerfCapture'
+try { if (-not (Test-Path -LiteralPath $pmErrDir)) { New-Item -ItemType Directory -Path $pmErrDir -Force | Out-Null } } catch { }
+$pmErr = Join-Path $pmErrDir 'presentmon-engine-stderr.txt'
+try { [IO.File]::WriteAllText($pmErr, '') } catch { $pmErr = $null }
+$pmProc = if ($pmErr) { Start-Process $pmExe -ArgumentList $pmArgs -PassThru -WindowStyle Hidden -RedirectStandardError $pmErr } else { Start-Process $pmExe -ArgumentList $pmArgs -PassThru -WindowStyle Hidden }
 
 # PresentMon writes the CSV on the first captured frame.
 $started = $false
@@ -745,6 +764,12 @@ if (-not $started) {
     if (-not $pmProc.HasExited) { try { Stop-Process -Id $pmProc.Id -Force } catch { } }
     & logman stop PresentMon -ets 2>$null | Out-Null
 Write-Host 'PresentMon did not capture anything.' -ForegroundColor Red
+if ($pmErr -and (Test-Path -LiteralPath $pmErr)) {
+    try {
+        $pmErrTail = @(Get-Content -LiteralPath $pmErr -Tail 8 -ErrorAction Stop)
+        if ($pmErrTail.Count -gt 0) { Write-Host ('  PresentMon stderr: ' + ($pmErrTail -join ' | ')) -ForegroundColor DarkGray }
+    } catch { }
+}
 Write-Host '  - 已自动尝试停止 NVIDIA FrameViewService / WPR 的 ETW 会话；若仍失败，多半是别的追踪软件占着内核通道' -ForegroundColor Yellow
 Write-Host '  - 检查: logman query -ets | findstr /i "FrameView NT Kernel WPR"' -ForegroundColor Yellow
 Write-Host '  - 排障: 管理员运行  logman stop FrameViewService -ets  后再试一次' -ForegroundColor Yellow
@@ -777,6 +802,9 @@ for ($s = 1; $s -le $left; $s++) {
 }
 try { $pmProc.Refresh() } catch { }
 if (-not $pmProc.HasExited) { try { Stop-Process -Id $pmProc.Id -Force } catch { } }
+# 2.2.38: a forced stop can leave the default PresentMon session enabled with no
+# consumer; clear it here as well so the next capture does not inherit it.
+Clear-StaleFrameSessions
 Start-Sleep -Milliseconds 900
 Show-Console
 if ($fgSamples -gt 0) { $fgPct = [math]::Round(100.0 * $fgHits / $fgSamples, 0) } else { $fgPct = $null }
@@ -1460,7 +1488,7 @@ if ($netState -eq 'ok' -and $netStats) {
     $netBlock.total     = $netStats.total
     $netBlock.procCount = $netStats.procCount
     $netBlock.invalid   = $netStats.invalidRows
-    $netBlock.top       = @($netProc)
+    $netBlock.top       = $netProc.ToArray()
     $netBlock.csv       = (Split-Path $netCsv -Leaf)
 }
 # 2.2.14 批次 C：L2/L1 覆盖率。只在「进程归因成功 + L1 基准有效」时算；
@@ -2462,9 +2490,9 @@ function FmtNetBytes([double]$b) {
     return ('{0:0} B' -f $b)
 }
 $secNet = ''
-if ($netBlock.state -eq 'ok' -and @($netProc).Count -gt 0) {
+if ($netBlock.state -eq 'ok' -and $netProc.Count -gt 0) {
     $netRowsHtml = ''
-    foreach ($n in @($netProc)) {
+    foreach ($n in $netProc.ToArray()) {
         $nm2 = ([string]$n.name) -replace '&', '&amp;' -replace '<', '&lt;' -replace '>', '&gt;'
         if (-not $nm2) { $nm2 = ('PID ' + $n.pid) }
         $tag = if ($n.game) { '（游戏）' } else { '' }

@@ -419,9 +419,11 @@
 .nt-app-tools { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
 .nt-app-total { margin-left: auto; font-size: 0.74rem; color: var(--text-strong); font-variant-numeric: tabular-nums; }
 .nt-app-list { display: flex; flex-direction: column; gap: 0.42rem; }
+/* 2.2.30：每行是独立 grid，第三列 auto 会随数值长短改变 bar 列宽，导致各行进度条右端不齐。
+   改为前两列固定百分比（每行容器同宽 → 列宽一致），第三列吸收剩余。 */
 .nt-app-row {
   display: grid;
-  grid-template-columns: minmax(6.5rem, 1.1fr) minmax(4rem, 2fr) auto;
+  grid-template-columns: minmax(6.5rem, 34%) minmax(4rem, 30%) minmax(0, 1fr);
   gap: 0.6rem; align-items: center; font-size: 0.74rem;
 }
 .nt-app-name { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

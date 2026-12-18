@@ -136,6 +136,13 @@ function handleMessage(msg) {
     case 'netCaps': if (window.PerfNetwork) window.PerfNetwork.handle(msg); break;
     case 'netTotals': if (window.PerfNetwork) window.PerfNetwork.handle(msg); break;
     case 'netAppUsage': if (window.PerfNetwork) window.PerfNetwork.handle(msg); break;
+    case 'netDiag': if (window.PerfNetDiag) window.PerfNetDiag.handle(msg); break;
+    /* 2.2.35 · P2：系统工具结果（tracert/pathping/rtt/pmtu/wlan） */
+    case 'netDiagTool': if (window.PerfNetDiag) window.PerfNetDiag.handle(msg); break;
+    /* 2.2.36 · P3：连接级 EStats（仅内存，界面可见不落盘） */
+    case 'netDiagEStats': if (window.PerfNetDiag) window.PerfNetDiag.handle(msg); break;
+    /* 2.2.37 · P4：iperf3 吞吐压测结果/状态 */
+    case 'netDiagIperf': if (window.PerfNetDiag) window.PerfNetDiag.handle(msg); break;
     case 'extensions': if (window.PerfExtensionsUI) window.PerfExtensionsUI.apply(msg.extensions, msg.fpsSource); break;
     case 'extensionState': if (window.PerfExtensionsUI) window.PerfExtensionsUI.state(msg); break;
     case 'extensionError': if (window.PerfExtensionsUI) window.PerfExtensionsUI.error(msg); break;

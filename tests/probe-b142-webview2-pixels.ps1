@@ -66,7 +66,8 @@ $form.Size = New-Object System.Drawing.Size(1240, 800)
 $wv = New-Object Microsoft.Web.WebView2.WinForms.WebView2
 $wv.Dock = [System.Windows.Forms.DockStyle]::Fill
 $form.Controls.Add($wv)
-$env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $work 'profile'
+$udf = Join-Path $work 'profile'
+$env:WEBVIEW2_USER_DATA_FOLDER = $udf
 
 function Await-Task($task, [int]$TimeoutMs) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -78,7 +79,10 @@ function Await-Task($task, [int]$TimeoutMs) {
 }
 
 try {
-    $t = $wv.EnsureCoreWebView2Async($null)
+    $envTask = [Microsoft.Web.WebView2.Core.CoreWebView2Environment]::CreateAsync($null, $udf, $null)
+    if (-not (Await-Task $envTask 30000)) { throw 'WebView2 环境初始化超时' }
+    $coreEnv = $envTask.GetAwaiter().GetResult()
+    $t = $wv.EnsureCoreWebView2Async($coreEnv)
     if (-not (Await-Task $t 30000)) { Bad 'WebView2 初始化超时'; exit 1 }
     $null = $t.GetAwaiter().GetResult()
     Ok 'WebView2 offscreen 初始化成功'

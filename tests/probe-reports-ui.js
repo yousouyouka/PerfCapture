@@ -174,6 +174,28 @@ assert(html.includes('566.36'), '详情卡显示驱动版本');
 assert(html.includes('逐帧 CSV'), '详情卡给出逐帧 CSV 按钮');
 assert(!html.includes('传感器 CSV'), '没有 sensors csv 时不显示该按钮');
 
+/* ── 2.2.29 对比增强契约 ── */
+console.log('\n-- 对比增强（2.2.29） --');
+const reportsSrc = fs.readFileSync(path.join(root, 'ui/js/reports.js'), 'utf8');
+const i18nSrc = fs.readFileSync(path.join(root, 'ui/js/i18n.js'), 'utf8');
+
+const rowStart = reportsSrc.indexOf('const ROWS = [');
+const rowEnd = reportsSrc.indexOf('];', rowStart);
+const rowsBlock = reportsSrc.slice(rowStart, rowEnd);
+const rowCount = (rowsBlock.match(/\['reports\.m/g) || []).length;
+assert(rowCount >= 16, `对比指标扩到 ${rowCount} 项（原 8）`);
+for (const key of ['mFtP95', 'mFtP999', 'mJitter', 'mRepeat', 'mDispLat', 'mGpuClock', 'mGpuPower', 'mCpuTemp']) {
+  assert(rowsBlock.includes(`'reports.${key}'`), `ROWS 含 ${key}`);
+}
+assert(/higherIsBetter !== false \? \(d > 0\) : \(d < 0\)/.test(reportsSrc), '着色按指标语义（帧时间/温度上升标坏）');
+assert(reportsSrc.includes('rep-cmp-meta'), '对比面板含采集元数据摘要');
+assert(reportsSrc.includes('captured_seconds') && reportsSrc.includes('frames'), '元数据读时长与帧数字段');
+
+for (const key of ['mFtP95', 'mFtP999', 'mJitter', 'mRepeat', 'mDispLat', 'mGpuClock', 'mGpuPower', 'mCpuTemp', 'cmpMeta']) {
+  const n = (i18nSrc.match(new RegExp(`'reports\\.${key}':`, 'g')) || []).length;
+  assert(n === 3, `三语文案 reports.${key}（${n} 条）`);
+}
+
 console.log('');
 if (fail) { console.log('== 失败 ' + fail + ' 项 =='); process.exit(1); }
 console.log('== 全部通过 ==');

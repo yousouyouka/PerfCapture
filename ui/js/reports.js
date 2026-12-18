@@ -193,15 +193,26 @@
     return { diffs, blocked };
   }
 
+  /* 2.2.29：第 6 位 higherIsBetter —— 着色按"对体验是好是坏"，不是数值方向。
+     帧时间/温度/功耗/延迟上升是坏事，必须与 FPS 上升反向着色。 */
   const ROWS = [
-    ['reports.mAvg', '平均帧率', (r) => r.avg_fps, 1, true],
-    ['reports.mLow1', '1% Low', (r) => r.fps_1pct_low, 1, true],
-    ['reports.mLow01', '0.1% Low', (r) => r.fps_01pct_low, 1, true],
-    ['reports.mStutter', '卡顿次数', (r) => (r.stutter ? r.stutter.count : null), 0, false],
-    ['reports.mWorst', '最差帧（ms）', (r) => (r.stutter ? r.stutter.worst_ms : null), 1, false],
-    ['reports.mGpuUtil', 'GPU 平均占用', (r) => r.gpu_util_avg_pct, 0, true],
-    ['reports.mGpuTemp', 'GPU 峰值温度', (r) => r.gpu_temp_max_c, 0, false],
-    ['reports.mCpuUtil', 'CPU 平均占用', (r) => r.cpu_util_avg_pct, 0, true],
+    ['reports.mAvg', '平均帧率', (r) => r.avg_fps, 1, true, true],
+    ['reports.mLow1', '1% Low', (r) => r.fps_1pct_low, 1, true, true],
+    ['reports.mLow01', '0.1% Low', (r) => r.fps_01pct_low, 1, true, true],
+    ['reports.mStutter', '卡顿次数', (r) => (r.stutter ? r.stutter.count : null), 0, false, false],
+    ['reports.mWorst', '最差帧（ms）', (r) => (r.stutter ? r.stutter.worst_ms : null), 1, false, false],
+    ['reports.mGpuUtil', 'GPU 平均占用', (r) => r.gpu_util_avg_pct, 0, true, true],
+    ['reports.mGpuTemp', 'GPU 峰值温度', (r) => r.gpu_temp_max_c, 0, false, false],
+    ['reports.mCpuUtil', 'CPU 平均占用', (r) => r.cpu_util_avg_pct, 0, true, true],
+    // 稳定性与效率：引擎已产出，读不到就显示 —，天然兼容老报告
+    ['reports.mFtP95', '帧时间 p95（ms）', (r) => r.frametime_p95_ms, 1, false, false],
+    ['reports.mFtP999', '帧时间 p99.9（ms）', (r) => r.frametime_p999_ms, 1, false, false],
+    ['reports.mJitter', '帧时间抖动', (r) => r.frametime_jitter_pct, 1, false, false],
+    ['reports.mRepeat', '重复帧率', (r) => r.repeat_pct, 1, false, false],
+    ['reports.mDispLat', '显示延迟（ms）', (r) => r.display_latency_avg_ms, 1, false, false],
+    ['reports.mGpuClock', 'GPU 平均频率（MHz）', (r) => r.gpu_clock_avg_mhz, 0, true, true],
+    ['reports.mGpuPower', 'GPU 平均功耗（W）', (r) => r.gpu_power_avg_w, 1, true, false],
+    ['reports.mCpuTemp', 'CPU 峰值温度（℃）', (r) => (r.cpu_thermal ? r.cpu_thermal.temp_max_c : null), 0, false, false],
   ];
 
   function renderCompare(msg) {
@@ -221,12 +232,15 @@
     const nameB = `${b.process || ''} · ${num(b.avg_fps, 1)} FPS`;
 
     let rowsHtml = '';
-    ROWS.forEach(([key, fallback, get, digits, allowPct]) => {
+    ROWS.forEach(([key, fallback, get, digits, allowPct, higherIsBetter]) => {
       const va = get(a), vb = get(b);
       const hasBoth = va != null && vb != null && !isNaN(Number(va)) && !isNaN(Number(vb));
       const d = hasBoth ? Number(vb) - Number(va) : null;
       const dPct = (hasBoth && Number(va) !== 0) ? (100 * d / Math.abs(Number(va))) : null;
-      const cls = d == null ? 'v-na' : (d > 0 ? 'v-up' : (d < 0 ? 'v-down' : ''));
+      /* 2.2.29：颜色表达"变好/变坏"，不是"上升/下降"。
+         缺省按 higherIsBetter!==false 处理，兼容旧调用形态。 */
+      const good = higherIsBetter !== false ? (d > 0) : (d < 0);
+      const cls = d == null ? 'v-na' : (d === 0 ? '' : (good ? 'v-up' : 'v-down'));
       const dTxt = d == null ? '—' : (d > 0 ? '+' : '') + d.toFixed(digits);
       const pTxt = (!blocked && allowPct && dPct != null) ? (dPct > 0 ? '+' : '') + dPct.toFixed(1) + '%' : '—';
       rowsHtml += `<tr><td>${escapeHtml(t(key, fallback))}</td>` +
@@ -253,10 +267,19 @@
           : `<p class="rep-note">${escapeHtml(t('reports.cmpSame', '两次采集的条件指纹一致，可以直接对比。'))}</p>`));
 
     p.hidden = false;
+    /* 2.2.29：元数据摘要——30 秒与 180 秒的 1% Low 可信度不同，必须显式呈现 */
+    const metaLine = (r) => {
+      const dur = r.captured_seconds == null ? '—' : num(r.captured_seconds, 0) + ' s';
+      const fr = r.frames == null ? '—' : String(r.frames);
+      const dt = r.captured_at || r.date || r.timestamp || '—';
+      return escapeHtml(`${dur} / ${fr} 帧 / ${dt}`);
+    };
+    const metaHtml = `<p class="rep-note rep-cmp-meta">${escapeHtml(t('reports.cmpMeta', '采集条件'))}：A ${metaLine(a)} ／ B ${metaLine(b)}</p>`;
+
     p.innerHTML = `<div class="rep-panel-head"><span class="rep-panel-title">${escapeHtml(t('reports.cmpTitle', '两次采集对比'))}</span>` +
       `<span class="rep-panel-sub">A = ${escapeHtml(nameA)} ／ B = ${escapeHtml(nameB)}</span>` +
       `<button type="button" class="rep-panel-close" data-act="closePanel">×</button></div>` +
-      head + diffHtml +
+      metaHtml + head + diffHtml +
       `<table class="rep-table" style="margin-top:.45rem"><thead><tr>` +
       `<th>${escapeHtml(t('reports.colMetric', '指标'))}</th><th>A（较早）</th><th>B（较晚）</th>` +
       `<th>${escapeHtml(t('reports.colDelta', '差值'))}</th><th>${escapeHtml(t('reports.colPct', '变化'))}</th>` +

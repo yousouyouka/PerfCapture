@@ -132,6 +132,58 @@
       }
     },
     {
+      "id": "iperf3-tool",
+      "name": "iperf3 网络压测（工具）",
+      "desc": "网络诊断的吞吐压测工具：由扩展中心下载一份固定版本的 iperf3 便携副本，只在你在「网络诊断」里点开始压测时运行，不常驻、不自启。对端需要你自己运行 iperf3 服务端（iperf3 -s），本工具只负责发起并读取结果。关闭该扩展即结束本软件启动的 iperf3 进程；对端地址只在内存使用，不写日志、不落盘、不上传。",
+      "category": "display",
+      "metrics": [
+        "网络吞吐压测（TCP/UDP）"
+      ],
+      "depends": "由扩展中心下载 iperf3 3.1.3 便携包（SHA-256 校验），无需管理员；对端需自备 iperf3 服务端",
+      "size": "约 1.4 MB（解包约 4 MB）",
+      "permission": "不需要管理员；关闭即结束本软件启动的 iperf3 进程；对端地址不落盘",
+      "platform": "Windows · x64",
+      "cost": "低（只在手动压测时运行）",
+      "source": "iperf3 3.1.3 社区 Windows 构建（iperf.fr，基于 Cygwin）；iperf3 本体 BSD-3-Clause，Cygwin 运行库 GPL",
+      "version": "1.0.0",
+      "available": true,
+      "mode": "measurement-tool",
+      "detect": {
+        "process": []
+      },
+      "payload": "",
+      "lifecycle": {
+        "managed": true,
+        "ownsProcess": true,
+        "autoStart": false,
+        "stopOnDisable": true
+      },
+      "package": {
+        "kind": "nsis-zip",
+        "version": "3.1.3",
+        "sourceKind": "http",
+        "url": "https://iperf.fr/download/windows/iperf-3.1.3-win64.zip",
+        "pageUrl": "https://iperf.fr/iperf-download.php",
+        "sha256": "3C3DB693C1BDCC902CA9198FC716339373658233B3392FFE3D467F7695762CD1",
+        "archiveName": "iperf-3.1.3-win64.zip",
+        "maxBytes": 4194304,
+        "timeoutSec": 180,
+        "connectTimeoutSec": 15,
+        "stallTimeoutSec": 20,
+        "probeTimeoutMs": 6000,
+        "progressIntervalMs": 200,
+        "installerRelative": "iperf-3.1.3-win64\\iperf3.exe",
+        "installerSha256": "",
+        "installerKind": "portable",
+        "elevateInstall": false,
+        "requireSignature": false,
+        "processCommand": "{DIR}\\iperf-3.1.3-win64\\iperf3.exe",
+        "processArgs": "",
+        "verifyKind": "file",
+        "verifyTimeoutMs": 3000
+      }
+    },
+    {
       "id": "cpu-sensor",
       "name": "CPU 温度（厂商固件通道）",
       "desc": "读取主板/EC 固件通过 ACPI-WMI 暴露的只读温度接口。内置能力：无需安装、不捆绑任何驱动、不注入游戏。目前支持联想机型；其它品牌如实显示暂不可用，不用估算值或主板热区温度顶替。CPU 降频另走 Windows 系统日志，同属内置能力。",

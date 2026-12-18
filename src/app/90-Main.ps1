@@ -127,6 +127,12 @@ $form.Add_FormClosing({
     try { if (Get-Command Flush-NetStatsOnExit -ErrorAction SilentlyContinue) { Flush-NetStatsOnExit } } catch { }
     # 应用用量（2.2.25）：停 KNET 实时会话并落盘，避免残留会话
     try { if (Get-Command Flush-NetAppUsageOnExit -ErrorAction SilentlyContinue) { Flush-NetAppUsageOnExit } } catch { }
+    # 诊断低频采样（2.2.33 · P1）：退出时停独立 runspace，不留后台线程
+    try { if (Get-Command Stop-NetDiagLowFreq -ErrorAction SilentlyContinue) { Stop-NetDiagLowFreq } } catch { }
+    # 深度诊断（2.2.36 · P3）：退出前逐连接禁用 EStats，并清空内存 flows
+    try { if (Get-Command Stop-NetDiagEStats -ErrorAction SilentlyContinue) { Stop-NetDiagEStats -Silent } } catch { }
+    # 吞吐压测（2.2.37 · P4）：退出前结束本软件启动的 iperf3 子进程，不留孤儿
+    try { if (Get-Command Stop-NetDiagIperfJob -ErrorAction SilentlyContinue) { Stop-NetDiagIperfJob -Silent } } catch { }
     # webhook（2.2.11）：停计时器、结束未完成的后台发送，避免进程被后台 runspace 拖住
     try { if (Get-Command Stop-PerfWebhookJobs -ErrorAction SilentlyContinue) { Stop-PerfWebhookJobs } } catch { }
     try {

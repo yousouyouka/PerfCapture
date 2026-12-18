@@ -27,6 +27,57 @@ $body = $src.Substring($s0, $e0 - $s0)
 $runner = [scriptblock]::Create($body)
 # M1：下载 worker 现在需要代理助手源码（宿主运行时由 06-NetProxy.ps1 提供）
 $proxyHelper = [IO.File]::ReadAllText((Join-Path $root 'src\app\06-NetProxy.ps1'))
+# 探针专用：mock 走 HTTPS（worker 的 Test-Host 要求 https），仅本测试进程接受自签证书，生产不注入。
+# 用编译后的委托而不是 PowerShell 脚本块：脚本块在 TLS 回调线程上没有 runspace，会抛异常导致校验失败。
+try {
+    Add-Type -TypeDefinition @'
+using System.Net.Http;
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
+public static class ProbeB137Tls {
+    public static bool Accept(object s, X509Certificate c, X509Chain ch, SslPolicyErrors e) { return true; }
+    public static bool AcceptHttp(HttpRequestMessage req, X509Certificate2 cert, X509Chain chain, SslPolicyErrors errors) { return true; }
+}
+'@ -Language CSharp -ErrorAction Stop
+} catch { }
+[System.Net.ServicePointManager]::ServerCertificateValidationCallback = [System.Net.Security.RemoteCertificateValidationCallback][ProbeB137Tls]::Accept
+[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+# HttpClientHandler（.NET Framework）不认 ServicePointManager 的回调，需在 handler 上设；
+# 只在测试注入的 helper 副本里覆盖同名函数，生产 06-NetProxy.ps1 不动。
+$proxyHelper += @'
+
+function New-ProxyHttpClient($ProxyInfo, [int]$TimeoutMs) {
+    $handler = New-Object System.Net.Http.HttpClientHandler
+    if ($ProxyInfo -and $ProxyInfo.active -and $ProxyInfo.webProxy) {
+        $handler.Proxy = $ProxyInfo.webProxy
+        $handler.UseProxy = $true
+    } else {
+        $handler.UseProxy = $false
+    }
+    try { $handler.ServerCertificateCustomValidationCallback = [System.Func[System.Net.Http.HttpRequestMessage, System.Security.Cryptography.X509Certificates.X509Certificate2, System.Security.Cryptography.X509Certificates.X509Chain, System.Net.Security.SslPolicyErrors, bool]][ProbeB137Tls]::AcceptHttp } catch { }
+    $client = New-Object System.Net.Http.HttpClient($handler)
+    $client.Timeout = [TimeSpan]::FromMilliseconds($TimeoutMs)
+    return $client
+}
+'@
+
+# ---------- 1b. 自签证书（本探针专用） ----------
+$certPass = 'perfcap-probe'
+$certPfx = $null
+try {
+    $rsaKey = [System.Security.Cryptography.RSA]::Create(2048)
+    $certReq = New-Object System.Security.Cryptography.X509Certificates.CertificateRequest(
+        'CN=127.0.0.1', $rsaKey,
+        [System.Security.Cryptography.HashAlgorithmName]::SHA256,
+        [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $selfCert = $certReq.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1), [DateTimeOffset]::UtcNow.AddDays(30))
+    $certPfx = $selfCert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx, $certPass)
+    $selfCert.Dispose(); $rsaKey.Dispose()
+} catch {
+    Write-Host ("  ❌ 自签证书生成失败: " + $_.Exception.Message) -ForegroundColor Red
+    $script:fail++
+}
+Assert ($null -ne $certPfx -and $certPfx.Length -gt 0) '自签证书就绪（HTTPS mock）' '自签证书为空'
 
 # ---------- 2. 造 1.5MB 负载（分块足够多次，能测出限速与断流） ----------
 $payload = New-Object byte[] (1536 * 1024)
@@ -35,7 +86,8 @@ $payloadSha = ([BitConverter]::ToString([System.Security.Cryptography.SHA256]::C
 Write-Host ("  负载 {0:N0} 字节 / SHA {1}" -f $payload.Length, $payloadSha.Substring(0, 12))
 
 $serverCode = @'
-param([hashtable]$State, [byte[]]$Payload)
+param([hashtable]$State, [byte[]]$Payload, [byte[]]$Pfx, [string]$PfxPass)
+$serverCert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($Pfx, $PfxPass)
 $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
 $listener.Start()
 $State.port = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
@@ -46,7 +98,10 @@ while (-not $State.stop) {
     try { if (-not $listener.Pending()) { Start-Sleep -Milliseconds 40; continue } } catch { break }
     try { $client = $listener.AcceptTcpClient() } catch { break }
     try {
-        $ns = $client.GetStream()
+        $tcp = $client.GetStream()
+        $ssl = New-Object System.Net.Security.SslStream($tcp, $false)
+        $ssl.AuthenticateAsServer($serverCert, $false, [System.Security.Authentication.SslProtocols]::Tls12, $false)
+        $ns = $ssl
         $ns.ReadTimeout = 8000
         $buf = New-Object byte[] 8192
         $read = $ns.Read($buf, 0, $buf.Length)
@@ -104,7 +159,7 @@ while (-not $State.stop) {
             $off += $n; $sent += $n
             if ($State.rateBps -gt 0) { Start-Sleep -Milliseconds ([int][math]::Max(1, (1000.0 * $n / [double]$State.rateBps))) }
         }
-    } catch { } finally { try { $client.Close() } catch { } }
+    } catch { try { $State.lastErr = [string]$_.Exception.Message } catch { } } finally { try { $client.Close() } catch { } }
 }
 try { $listener.Stop() } catch { }
 '@
@@ -114,11 +169,11 @@ function New-Mock([hashtable]$cfg) {
         headerDelayMs = 0; rateBps = 0; stallAfter = 0 }
     foreach ($k in $cfg.Keys) { $st[$k] = $cfg[$k] }
     $ps = [PowerShell]::Create()
-    [void]$ps.AddScript($serverCode).AddArgument($st).AddArgument($payload)
+    [void]$ps.AddScript($serverCode).AddArgument($st).AddArgument($payload).AddArgument($certPfx).AddArgument($certPass)
     $h = $ps.BeginInvoke()
     $wait = 0
     while (-not $st.ready -and $wait -lt 100) { Start-Sleep -Milliseconds 50; $wait++ }
-    return @{ state = $st; ps = $ps; handle = $h; url = ('http://127.0.0.1:' + [int]$st.port + '/PerfCapture-Setup.exe') }
+    return @{ state = $st; ps = $ps; handle = $h; url = ('https://127.0.0.1:' + [int]$st.port + '/PerfCapture-Setup.exe') }
 }
 function Stop-Mock($m) { try { $m.state.stop = $true } catch { }; try { $m.ps.Stop() } catch { }; try { $m.ps.Dispose() } catch { } }
 
@@ -135,16 +190,23 @@ function Invoke-Dl([string[]]$urls, [string]$tag, [long]$expectSize, [long]$maxB
     $out = Join-Path $work ($tag + '.exe')
     $part = $out + '.part'
     return (& $runner -Urls $urls -OutPath $out -PartPath $part -MaxBytes $maxBytes -ExpectedSize $expectSize `
-            -AllowedHosts $hosts -Token $token -ProbeMs $probeMs -StallSec $stallSec -NetProxyHelper $proxyHelper)[0]
+            -AllowedHosts $hosts -Token $token -ProbeMs $probeMs -StallSec $stallSec -SampleBytes 0 -NetProxyHelper $proxyHelper)[0]
 }
 
 $cts = New-Object System.Threading.CancellationTokenSource
 
 # ---------- 3. 探测排序：慢源不承担下载 ----------
 $r1 = Invoke-Dl @($slow.url, $fast.url) 'probe' $payload.Length 62914560 2000 20 $cts.Token
+if (-not $r1.ok) {
+    foreach ($ln in @($r1.log)) { Write-Host ("    [log] " + $ln) -ForegroundColor DarkGray }
+    Write-Host ("    [fast] hits=$($fast.state.hits) probes=$($fast.state.probes) downloads=$($fast.state.downloads) err=$($fast.state.lastErr)") -ForegroundColor DarkGray
+}
 Assert ($r1.ok -eq $true) "探测后下载成功（err=$($r1.err)）" "下载失败：$($r1.err)"
 Assert ([string]$r1.sha256 -eq $payloadSha) '整包 SHA-256 与负载一致' "SHA 不符：$($r1.sha256)"
 Assert ([int]$fast.state.downloads -ge 1 -and [int]$slow.state.downloads -eq 0) "快源下载 / 慢源只探测（fast=$($fast.state.downloads) slow=$($slow.state.downloads)）" "排序没生效：fast=$($fast.state.downloads) slow=$($slow.state.downloads)"
+if ([int]$fast.state.downloads -lt 1 -or [int]$slow.state.downloads -ne 0) {
+    foreach ($ln in @($r1.log)) { Write-Host ("    [log] " + $ln) -ForegroundColor DarkGray }
+}
 Assert (@($r1.log | Where-Object { $_ -match '^probe ' }).Count -ge 2) '日志里每个源都有探测结论' '日志缺探测结论'
 
 # ---------- 4. 死源接力：404 不拖垮整次下载 ----------
@@ -185,6 +247,7 @@ $ps = [PowerShell]::Create()
 [void]$ps.AddParameter('Token', $cts2.Token)
 [void]$ps.AddParameter('ProbeMs', 1000)
 [void]$ps.AddParameter('StallSec', 20)
+[void]$ps.AddParameter('SampleBytes', 0)
 [void]$ps.AddParameter('NetProxyHelper', $proxyHelper)
 $h = $ps.BeginInvoke()
 Start-Sleep -Milliseconds 700
@@ -200,7 +263,7 @@ Assert (-not (Test-Path (Join-Path $work 'cancel.exe.part'))) '取消后 .part �
 # ---------- 9. 宿主侧接线：进度读 .part、看门狗 45s、取消删 .part ----------
 $hostSrc = [IO.File]::ReadAllText((Join-Path $root 'src\app\70-Updates.ps1'))
 Assert ($hostSrc -match 'Test-Path -LiteralPath \$ctx\.Part') '宿主进度读的是 .part' '宿主还在读最终文件（下载期间永远是 0）'
-Assert ($hostSrc -match 'TotalSeconds -gt 45') '停滞看门狗为 45 秒' '看门狗阈值没改'
+Assert ($hostSrc -match 'TotalSeconds -gt 60') '停滞看门狗为 60 秒' '看门狗阈值没改'
 Assert ($hostSrc -match "AddParameter\('StallSec', 12\)") '换源停滞阈值 12 秒（60s 的旧值已消失）' '停滞阈值不是 12 秒'
 Assert ($hostSrc -match "AddParameter\('ProbeMs', 6000\)") '探测预算 6 秒' '探测预算不对'
 Assert ($hostSrc -match 'bps = \$bps; eta = \$eta') '进度消息带上速度与剩余时间' '没有速度/剩余时间字段'

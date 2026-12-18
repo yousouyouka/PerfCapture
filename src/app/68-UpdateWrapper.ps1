@@ -73,6 +73,22 @@ function Clear-StaleUpdateUnpacks {
     } catch { }
 }
 
+# 启动清理（B1 · R7）：unpack-* 全清（沿用）；.part / .part.* / .part.meta 只清超过 24 小时的，
+# 避免把刚失败、下次还能续传的半截包误删。只动更新根内的文件。
+function Clear-StaleUpdateTemp {
+    $root = Get-UpdateUnpackRoot
+    if (-not (Test-Path -LiteralPath $root)) { return }
+    $cutoff = (Get-Date).AddHours(-24)
+    try {
+        foreach ($f in @(Get-ChildItem -LiteralPath $root -File -ErrorAction SilentlyContinue)) {
+            if ($f.Name -match '\.part(\.|$)') {
+                if ($f.LastWriteTime -lt $cutoff) { try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue } catch { } }
+            }
+        }
+    } catch { }
+    Clear-StaleUpdateUnpacks
+}
+
 # 解包并回读内层哈希：任何一步不对都抛错，由宿主统一清理并上报。
 function Expand-UpdateWrapper {
     param([string]$ZipPath, [string]$Dest, [hashtable]$Info)

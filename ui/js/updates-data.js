@@ -19,6 +19,14 @@ window.PerfUpdateAreas = ['capture', 'realtime', 'network', 'other'];
 
 window.PerfUpdates = [
   {
+    date: '2026-12-18', version: '2.2.41',
+    title: '更新下载选源与清理',
+    items: [
+      ['install', '更新下载新增吞吐取样：首字节排序后再对候选源实测一小段下载速度，首字节快但实际很慢的源不再被优先选中。', 'other'],
+      ['install', '探测与取样只读内存不落盘；切换源时校验续传位置，取消、停滞或校验失败会清掉 .part 与 .part.meta，启动时清理超过 24 小时的残留临时文件。', 'other']
+    ]
+  },
+  {
     date: '2026-12-14', version: '2.2.40',
     title: '网络报告导出修复',
     items: [

@@ -135,6 +135,8 @@ $form.Add_FormClosing({
     try { if (Get-Command Stop-NetDiagIperfJob -ErrorAction SilentlyContinue) { Stop-NetDiagIperfJob -Silent } } catch { }
     # webhook（2.2.11）：停计时器、结束未完成的后台发送，避免进程被后台 runspace 拖住
     try { if (Get-Command Stop-PerfWebhookJobs -ErrorAction SilentlyContinue) { Stop-PerfWebhookJobs } } catch { }
+    # 更新下载残留（B1 · R7）：有下载在跑走取消清理，否则清掉 .part*，不留半截包
+    try { if (Get-Command Clear-UpdateTempOnExit -ErrorAction SilentlyContinue) { Clear-UpdateTempOnExit } } catch { }
     try {
         $script:Cfg.windowW = [int]($form.ClientSize.Width / $script:DpiScale)
         $script:Cfg.windowH = [int]($form.ClientSize.Height / $script:DpiScale)

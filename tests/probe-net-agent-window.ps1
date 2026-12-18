@@ -1,4 +1,4 @@
-# 后台代理“零控制台窗口”探针（2.2.19）
+﻿# 后台代理“零控制台窗口”探针（2.2.19）
 # 验证 PerfCaptureAgent.exe 拉起的 PowerShell 进程 GetConsoleWindow() == 0，
 # 即从进程创建起就没有控制台，而不是先弹窗再 Hide。
 # 用法：powershell -NoProfile -ExecutionPolicy Bypass -File tests\probe-net-agent-window.ps1

@@ -25,7 +25,27 @@ src/engine\     采集引擎
 ui\             index.html + css(tokens/layout/components/terminal/report/updates/survey) + js(无 ES module；页面数据放 *-data.js)
 assets\ lib\ tools\ runtime\webview2(可选)  deps\ deps-inbox\  tests\  build\  dist\  reports\(不打包)
 build\          pack.ps1 · launcher.cs · setup-core.cs · setup-ui.cs · setup-dpi.manifest
+内部资料\       规划书 / 诊断 / 调研 / 对话记录（内部资料，本地保留，永不上传；已整目录 gitignore）
 ```
+
+> 引擎动态加载：`bgproc.ps1`、`limit-rules.ps1`、`net-rules.ps1`、`quality-rules.ps1`、`stutter-context.ps1`
+> 不在宿主入口 `src\PerfCapture.ps1` 登记，而是由 `src\engine\Measure-GamePerf.ps1` 运行前按名 dot-source
+> （缺文件则对应能力降级为 N/A）。它们是引擎侧模块，不是死文件，新逻辑改动不要误删。
+
+## 内部资料（规划书等，永不上传）
+
+- 所有规划书、诊断报告、调研笔记、交接文档与内部对话记录统一放在 `内部资料\`。
+  **该目录已整目录 gitignore，只留本地，永不进 GitHub 仓库、不随任何推送外传**；
+  新增文档直接放进该目录即可，不必再逐文件加忽略规则。
+- 当前索引（2026-12-18 归档）：
+  - 规划书：`下载链路优化规划书.md`、`网络诊断功能规划.md`、`扩展中心规划书.md`、
+    `流量监控功能规划.md`、`系统日志检查功能规划.md`、`浮窗透明度规划.md`、
+    `后续功能规划与优先级.md`、`spec.md`、`tasks.md`
+  - 规则与现状：`数据源与平台覆盖规则.md`、`暂不可用与所需工具.md`、`项目现状与交接.md`
+  - 诊断与记录：`网络板块五项诊断与方案.md`、`应用用量诊断与报告对比建议.md`、`对话1.txt`、`对话2.txt`、`对话3.txt`
+- 代码注释或文档引用内部资料时写 `内部资料\<文件名>`，不要假设它仍在仓库根目录。
+- 例外：`数据源与平台覆盖规则.md` 虽存放在该目录，`build\pack.ps1` 在本地存在时会复制一份到发布产物
+  根目录（面向用户的规则说明）；它不列为打包必需文件，新克隆仓库没有内部资料目录时不阻塞打包。
 
 ## 硬约束（违反即坏）
 
@@ -199,7 +219,7 @@ Opacity/TransparencyKey 留下的 LWA 标志未清，`UpdateLayeredWindow` 返�
 - **亚秒级 FPS 走扩展**：自研 ETW 消费者**不做**（2026-11-22 决定，连"备选扩展"形态也不保留），
   改由扩展中心的高频帧数据源提供（<100 ms）；只读取第三方已暴露的数据，不自己造事件消费者。
   同一次采集只能有一个数据源；扩展数据源与 PresentMon 的 ETW 会话互斥。
-- 完整设计、UI 落地清单、实施批次、待写入措辞见根目录 `扩展中心规划书.md`（内部文档，不上 GitHub）。
+- 完整设计、UI 落地清单、实施批次、待写入措辞见 `内部资料\扩展中心规划书.md`（内部文档，永不上 GitHub）。
   批次 A（本文档修订）已完成；UI 与宿主实现为后续批次，未落盘代码。
 
 ## 验证

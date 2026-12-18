@@ -31,6 +31,16 @@ $script:UpdateManifestSources = @(
     'https://api.github.com/repos/yousouyouka/PerfCapture/contents/updates/latest.json',
     'https://cdn.jsdelivr.net/gh/yousouyouka/PerfCapture@main/updates/latest.json'
 )
+# B6: Gitee 清单源由 gitee.json 显式开启；默认关闭，不新增域名（gitee.com 已在白名单）。
+try {
+    $giteeCfg = Join-Path $script:Root 'gitee.json'
+    if (Test-Path -LiteralPath $giteeCfg) {
+        $gc = Get-Content -LiteralPath $giteeCfg -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($gc -and $gc.enabled -eq $true -and [string]$gc.repoSlug -match '^[^/\s]+/[^/\s]+$') {
+            $script:UpdateManifestSources += ('https://gitee.com/' + [string]$gc.repoSlug + '/raw/main/updates/latest.json')
+        }
+    }
+} catch { }
 
 $script:UpdateMaxManifestBytes = 262144
 $script:UpdateMaxAssetBytes = 62914560

@@ -33,7 +33,7 @@ $structure = @(
     'assets\app-icon.ico', 'assets\app-icon.png',
     'lib\Microsoft.Web.WebView2.Core.dll', 'lib\Microsoft.Web.WebView2.WinForms.dll', 'lib\WebView2Loader.dll',
     'tools\presentmon.exe',
-    'deps\deps.json', 'deps-inbox\说明.txt', 'capture-options.json', 'capture-metrics.json', 'extensions.json'
+    'deps\deps.json', 'deps-inbox\说明.txt', 'capture-options.json', 'capture-metrics.json', 'extensions.json', 'gitee.json'
 )
 foreach ($p in $structure) {
     if (-not (Test-Path (Join-Path $root $p))) { Bad "缺少 $p" }
@@ -55,6 +55,15 @@ if ($isDevTree) {
     $pushSrc = Get-Content (Join-Path $root 'build\push-updates.ps1') -Raw -Encoding UTF8
     if ($pushSrc -notmatch 'PerfCapture-Update-') { Bad 'push-updates.ps1 没有同步回退包' }
     if ($pushSrc -notmatch '\(\?:-Setup\|-Update\)\?') { Bad 'push-updates.ps1 清理旧版本时漏掉回退包' }
+    $giteeCfgPath = Join-Path $root 'gitee.json'
+    if (-not (Test-Path -LiteralPath $giteeCfgPath)) { Bad '缺少 gitee.json（B6 镜像配置）' }
+    else {
+        $giteeCfg = Get-Content -LiteralPath $giteeCfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($giteeCfg.enabled -ne $false) { Bad 'gitee.json 默认必须 enabled=false' }
+        if (-not [string]::IsNullOrWhiteSpace([string]$giteeCfg.repoSlug)) { Bad 'gitee.json 的 repoSlug 默认为空' }
+    }
+    if (-not (Test-Path (Join-Path $root 'build\push-gitee.ps1'))) { Bad '缺少 build\push-gitee.ps1（Gitee 上传脚本）' }
+    if (-not (Test-Path (Join-Path $root 'tests\probe-gitee-mirror.ps1'))) { Bad '缺少 tests\probe-gitee-mirror.ps1（B6 静态探针）' }
 }
 if ($fail -eq 0) { Ok "结构完整（$($structure.Count) 项）" }
 
@@ -1196,8 +1205,10 @@ if ($ndSrc -notmatch 'WIZARD') { Bad 'netdiag.js 未实现诊断向导' }
 
 # ---------- 5n-2. 平台覆盖与数据源规则（v2.1.10） ----------
 # 规则先行：没有规则文档就不允许有对应实现（防止「先写功能、后补口径」）
-$ruleDoc = Join-Path $root '数据源与平台覆盖规则.md'
-if (-not (Test-Path $ruleDoc)) { Bad '缺少《数据源与平台覆盖规则.md》（数据源必须先有规则）' }
+# 2.2.46 起内部文档统一归档到 内部资料\；旧根目录路径保留作兼容回落
+$ruleDoc = Join-Path $root '内部资料\数据源与平台覆盖规则.md'
+if (-not (Test-Path -LiteralPath $ruleDoc)) { $ruleDoc = Join-Path $root '数据源与平台覆盖规则.md' }
+if (-not (Test-Path -LiteralPath $ruleDoc)) { Bad '缺少《数据源与平台覆盖规则.md》（数据源必须先有规则）' }
 else {
     $ruleTxt = Get-Content $ruleDoc -Raw -Encoding UTF8
     foreach ($need in 'Windows 10 1809', 'Intel', 'AMD', 'NVIDIA', 'LENOVO_OTHER_METHOD', 'Event ID 37', '禁止') {

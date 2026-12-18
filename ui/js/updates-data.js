@@ -19,6 +19,22 @@ window.PerfUpdateAreas = ['capture', 'realtime', 'network', 'other'];
 
 window.PerfUpdates = [
   {
+    date: '2026-12-18', version: '2.2.46',
+    title: '文档归档与打包稳健性',
+    items: [
+      ['install', '更新打包在缺少本地内部资料文档时不再中止；规则说明文档在本地存在时仍随发布产物附带。', 'other'],
+      ['fix', '项目内部的规划与诊断资料集中归档到本地资料目录，只保留在本机、不随仓库外传；对使用者无可见变化。', 'other']
+    ]
+  },
+  {
+    date: '2026-12-18', version: '2.2.45',
+    title: 'Gitee 镜像接入准备',
+    items: [
+      ['compat', '新增按配置开启的 Gitee Release 镜像：默认关闭，不新增域名；开启后由现有实测选源自动决定是否使用。', 'other'],
+      ['fix', '准备本地执行的 Gitee 上传脚本：默认只预览，-Apply 才上传并逐字节校验，令牌不入库。', 'other']
+    ]
+  },
+  {
     date: '2026-12-18', version: '2.2.44',
     title: '更新下载诊断与说明修复',
     items: [

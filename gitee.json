@@ -1,0 +1,6 @@
+{
+  "enabled": false,
+  "repoSlug": "",
+  "keepReleases": 3,
+  "note": "Gitee Release 镜像配置。enabled=false 时不生成镜像地址、不读取镜像清单。repoSlug 格式 owner/repo；仓库需在 main 分支镜像 updates/latest.json 与 latest.json.sig（签名字节原样），并以 v<版本> 创建 Release 及附件。令牌只从环境变量 GITEE_TOKEN 读取，绝不写进仓库。"
+}

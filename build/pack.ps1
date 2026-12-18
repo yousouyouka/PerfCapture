@@ -74,12 +74,12 @@ $required = @(
     'capture-options.json',
     'capture-metrics.json',
     'extensions.json',
+    'gitee.json',
     'build\launcher.cs',
     'build\agent-launcher.cs',
     'build\setup-core.cs',
     'build\setup-ui.cs',
-    'build\setup-dpi.manifest',
-    '数据源与平台覆盖规则.md'
+    'build\setup-dpi.manifest'
 )
 $missing = @()
 foreach ($r in $required) { if (-not (Test-Path (Join-Path $root $r))) { $missing += $r } }
@@ -107,9 +107,17 @@ foreach ($d in $dirs) {
     robocopy (Join-Path $root $d) (Join-Path $stage $d) /E /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "复制 $d 失败 (robocopy $LASTEXITCODE)" }
 }
-    foreach ($f in 'PerfCapture.cmd', 'README.md', 'CHANGELOG.md', 'AGENTS.md', '数据源与平台覆盖规则.md', 'VERSION', 'capture-options.json', 'capture-metrics.json', 'extensions.json') {
+    foreach ($f in 'PerfCapture.cmd', 'README.md', 'CHANGELOG.md', 'AGENTS.md', 'VERSION', 'capture-options.json', 'capture-metrics.json', 'extensions.json', 'gitee.json') {
     $src = Join-Path $root $f
     if (Test-Path $src) { Copy-Item $src $stage -Force }
+}
+# 规则文档存放在 内部资料\（该目录不进仓库）。本地存在时照旧随发布产物附一份到根目录；
+# 新克隆仓库没有内部资料目录时不阻塞打包（2.2.46 起不再列为必需文件）。
+$ruleDocSrc = Join-Path $root '内部资料\数据源与平台覆盖规则.md'
+if (Test-Path -LiteralPath $ruleDocSrc) {
+    Copy-Item -LiteralPath $ruleDocSrc -Destination (Join-Path $stage '数据源与平台覆盖规则.md') -Force
+} else {
+    Write-Host '  ⚠ 未找到 内部资料\数据源与平台覆盖规则.md，产物将不带规则说明文档' -ForegroundColor Yellow
 }
 # 产物内带一份验签脚本：用户/支持人员可对 latest.json 自行验签（smoke 也据此断言）。
 # 只复制这一个文件，不把构建脚本、.cs 源码打进发布目录。
@@ -218,6 +226,15 @@ if (-not $NoManifest) {
     $updatesDir = Join-Path $root 'updates'
     if (-not (Test-Path $updatesDir)) { New-Item -ItemType Directory -Path $updatesDir -Force | Out-Null }
     $repoSlug = 'yousouyouka/PerfCapture'
+    # B6: Gitee 镜像默认关闭。只有 gitee.json enabled=true 且 repoSlug 合法时才生成镜像地址。
+    $giteeMirror = ''
+    try {
+        $gcPath = Join-Path $root 'gitee.json'
+        if (Test-Path -LiteralPath $gcPath) {
+            $gc = Get-Content -LiteralPath $gcPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($gc -and $gc.enabled -eq $true -and [string]$gc.repoSlug -match '^[^/\s]+/[^/\s]+$') { $giteeMirror = [string]$gc.repoSlug }
+        }
+    } catch { }
     $zipOut = Join-Path $distRoot "PerfCapture-$Version.zip"
     $relDate = if ($ReleaseDate) { $ReleaseDate } else { Get-Date -Format 'yyyy-MM-dd' }
 
@@ -239,8 +256,15 @@ if (-not $NoManifest) {
         $proxy = "https://ghproxy.net/https://github.com/$repoSlug/releases/download/v$Version/$name"
         $rel = "https://github.com/$repoSlug/releases/download/v$Version/$name"
         $jsd = "https://cdn.jsdelivr.net/gh/$repoSlug@updates/bin/$name"
-        if ($name -match '\.exe$') { return @($raw, $proxy, $rel) }
-        return @($jsd, $raw, $proxy, $rel)
+        $gitee = if ($giteeMirror) { "https://gitee.com/$giteeMirror/releases/download/v$Version/$name" } else { '' }
+        if ($name -match '\.exe$') {
+            $list = @($raw, $proxy, $rel)
+            if ($gitee) { $list += $gitee }
+            return $list
+        }
+        $list = @($jsd, $raw, $proxy, $rel)
+        if ($gitee) { $list += $gitee }
+        return $list
     }
 
     # 更新说明：取 CHANGELOG 里该版本标题（B5：兼容有/无全角括号摘要两种写法）

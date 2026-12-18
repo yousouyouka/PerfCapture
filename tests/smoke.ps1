@@ -889,7 +889,7 @@ if ($updPs -notmatch 'PartPath') { Bad '更新下载没有 .part 续传文件' }
 $entryPs = Get-Content (Join-Path $root 'src\PerfCapture.ps1') -Raw -Encoding UTF8
 if ($entryPs -notmatch '68-UpdateWrapper\.ps1') { Bad '入口没有加载 wrapper 助手' }
 if ($updPs -notmatch 'New-UpdateAssetInfo') { Bad '检查更新没有登记 wrapper 回退资产' }
-if ($updPs -notmatch 'Start-UpdateDownload -Name \(\[string\]\$fb\.Name\)') { Bad 'setup 失败后没有自动改用 wrapper' }
+if ($updPs -notmatch 'Start-UpdateDownload -Assets \$assets' -or $updPs -notmatch '\$assets \+= \$offer\.Fallback') { Bad 'setup 与 wrapper 未放进同一候选池同探（B3）' }
 if ($updPs -notmatch 'Expand-UpdateWrapper') { Bad 'wrapper 下载完成后没有解压校验' }
 if ($updPs -notmatch 'Schedule-UpdateUnpackCleanup') { Bad '安装后没有清理解包目录' }
 if ($updPs -notmatch '\$ProbeMs') { Bad '更新下载没有源探测预算（会逐个源等超时）' }

@@ -19,6 +19,14 @@ window.PerfUpdateAreas = ['capture', 'realtime', 'network', 'other'];
 
 window.PerfUpdates = [
   {
+    date: '2026-12-18', version: '2.2.43',
+    title: '更新资产同池实测竞速',
+    items: [
+      ['install', '更新下载把安装包与回退包放进同一组候选一起实测，谁更快更稳就下谁，不再等安装包所有源失败才切回退包。', 'other'],
+      ['install', '首字节耗时改为每个源完成当下分别记录，选源排序更准；未选中的包不产生临时文件。', 'other']
+    ]
+  },
+  {
     date: '2026-12-18', version: '2.2.42',
     title: '更新下载代理并行与慢源切换',
     items: [

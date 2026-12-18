@@ -226,13 +226,33 @@ return [pscustomobject]@{
 '@
 
 $script:UpdateDownloadScript = @'
-param($Urls, $OutPath, $PartPath, $MaxBytes, $ExpectedSize, $AllowedHosts, $Token, $ProbeMs, $StallSec,
+param($Urls = $null, $OutPath = '', $PartPath = '', $MaxBytes, $ExpectedSize = 0, $AllowedHosts, $Token, $ProbeMs, $StallSec,
     $SampleBytes = 131072, $SampleMs = 2000, $MinBps = 65536, $SampleTopN = 3, $SwitchWindowSec = 6,
-    $ProxyOverride = $null, [string]$NetProxyHelper)
+    $ProxyOverride = $null, $Assets = $null, $OutDir = '', [string]$NetProxyHelper)
 if ($NetProxyHelper) { . ([scriptblock]::Create($NetProxyHelper)) }
+# 资产模型（B3）：$Assets = 数组（Kind/Name/Urls/Size/Sha256/Inner*），候选 = 资产 × URL × 路由。
+# 兼容旧调用（B137/B138/选源探针）：未传 $Assets 时用 Urls/OutPath/PartPath/ExpectedSize 合成单资产、保留固定输出路径。
+$legacy = -not $Assets
+$assetList = New-Object System.Collections.ArrayList
+if ($legacy) {
+    $nm = [string](Split-Path -Leaf ([string]$OutPath))
+    [void]$assetList.Add([pscustomobject]@{ Kind = 'setup'; Name = $nm; Urls = @($Urls | Where-Object { $_ }); Size = [long]$ExpectedSize; Sha256 = ''; InnerName = ''; InnerSize = 0; InnerSha256 = ''; Out = [string]$OutPath; Part = [string]$PartPath })
+} else {
+    foreach ($a in @($Assets)) {
+        $uList = @($a.Urls | Where-Object { $_ })
+        if (-not $uList.Count) { continue }
+        $safe = ([string]$a.Name) -replace '[\\/:*?"<>|]', '_'
+        if (-not $safe) { $safe = 'PerfCapture-update.bin' }
+        $aOut = Join-Path $OutDir $safe
+        [void]$assetList.Add([pscustomobject]@{ Kind = [string]$a.Kind; Name = [string]$a.Name; Urls = $uList; Size = [long]$a.Size; Sha256 = [string]$a.Sha256; InnerName = [string]$a.InnerName; InnerSize = [long]$a.InnerSize; InnerSha256 = [string]$a.InnerSha256; Out = $aOut; Part = ($aOut + '.part') })
+    }
+}
+$allUrls = @()
+foreach ($a in $assetList) { foreach ($u in $a.Urls) { $allUrls += [string]$u } }
 # $proxyInfo 仅用于汇总日志与直连兜底判断；实际候选路由按每个 URL 单独生成（PAC 可按主机给出不同结论）。
-$proxyInfo = Get-NetProxyDescriptor ([string]@($Urls)[0])
+$proxyInfo = if ($allUrls.Count) { Get-NetProxyDescriptor ([string]$allUrls[0]) } else { Get-NetProxyDescriptor 'https://github.com/' }
 $directInfo = Get-DirectProxyInfo
+$curPart = [string]$PartPath
 function Test-Host($uri) {
     # 与宿主版 Test-UpdateHost 保持一致：白名单主机 + 仅 HTTPS。
     # 少了 scheme 校验时，重定向到 http://白名单主机 会通过（虽然后面还有验签兜底）。
@@ -254,16 +274,19 @@ $log = New-Object System.Collections.Generic.List[string]
 function Fail([string]$code, [bool]$keepPart = $false) {
     # 全源失败时保留 .part：下次重试/重启后能接着下（大小与整包哈希仍会兜底校验）。
     if (-not $keepPart) {
-        try { if ($PartPath -and (Test-Path -LiteralPath $PartPath)) { Remove-Item -LiteralPath $PartPath -Force -ErrorAction SilentlyContinue } } catch { }
+        try { if ($curPart -and (Test-Path -LiteralPath $curPart)) { Remove-Item -LiteralPath $curPart -Force -ErrorAction SilentlyContinue } } catch { }
     }
-    return [pscustomobject]@{ ok = $false; err = $code; sha256 = ''; size = 0; url = ''; proxy = $proxyInfo.label; log = @($log) }
+    return [pscustomobject]@{ ok = $false; err = $code; sha256 = ''; size = 0; url = ''; proxy = $proxyInfo.label; assetKind = ''; name = ''; outPath = ''; log = @($log) }
 }
 $ordered = New-Object System.Collections.ArrayList
-foreach ($u in @($Urls | Where-Object { $_ })) {
-    foreach ($r in @(Get-RouteCandidates $u)) {
-        [void]$ordered.Add([pscustomobject]@{ Url = [string]$u; RouteLabel = [string]$r.label; Info = $r.info })
+foreach ($a in $assetList) {
+    foreach ($u in $a.Urls) {
+        foreach ($r in @(Get-RouteCandidates $u)) {
+            [void]$ordered.Add([pscustomobject]@{ AssetKind = [string]$a.Kind; Asset = $a; Url = [string]$u; RouteLabel = [string]$r.label; Info = $r.info; Out = [string]$a.Out; Part = [string]$a.Part; ExpSize = [long]$a.Size })
+        }
     }
 }
+$log.Add('assets ' + ((@($assetList | ForEach-Object { $_.Kind + ':' + $_.Name }) -join ',')))
 $log.Add('proxy ' + ((@($ordered | ForEach-Object { $_.RouteLabel }) | Select-Object -Unique) -join ','))
 
 # ---------- 1. 探测：并发 Range 0-0，按首字节耗时排队（代理/直连候选同池竞速） ----------
@@ -289,32 +312,42 @@ if ($ordered.Count -gt 1) {
                 $rq.Headers.Range = New-Object System.Net.Http.Headers.RangeHeaderValue(0, 0)
                 $t = $http.SendAsync($rq, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cts.Token)
             } catch { }
-            $jobs += [pscustomobject]@{ Url = [string]$c.Url; RouteLabel = [string]$c.RouteLabel; Info = $c.Info; Task = $t; Sw = $w; Ms = -1; Ok = $false; Status = 0; SampleState = ''; SampleBps = 0.0 }
+            $jobs += [pscustomobject]@{ Url = [string]$c.Url; RouteLabel = [string]$c.RouteLabel; Info = $c.Info; AssetKind = [string]$c.AssetKind; Asset = $c.Asset; Out = [string]$c.Out; Part = [string]$c.Part; ExpSize = [long]$c.ExpSize; Task = $t; Sw = $w; Ms = -1; Ok = $false; Status = 0; SoSettled = $false; SampleState = ''; SampleBps = 0.0 }
+        }
+        # 轮询直到全部完成或总预算用完：
+        # 不能用 WaitAny（只等第一个完成，稍慢的可达源会被误判 unreachable），也不能等 WaitAll 之后再读耗时
+        # （那样所有源的首字节耗时都会变成"最后一个完成的时间"，排序失去意义）。每个任务完成当下立刻记耗时。
+        $waitSw = [Diagnostics.Stopwatch]::StartNew()
+        while ($waitSw.ElapsedMilliseconds -lt [int]$ProbeMs) {
+            $pending = $false
+            foreach ($j in $jobs) {
+                if ($j.SoSettled) { continue }
+                if (-not $j.Task) { $j.SoSettled = $true; continue }
+                if (-not $j.Task.IsCompleted) { $pending = $true; continue }
+                try {
+                    $rs = $j.Task.GetAwaiter().GetResult()
+                    if ($rs) { $j.Status = [int]$rs.StatusCode }
+                    if ($rs -and $rs.IsSuccessStatusCode) { $j.Ok = $true; $j.Ms = [int]$j.Sw.ElapsedMilliseconds }
+                    if ($rs) { $rs.Dispose() }
+                } catch { }
+                try { $j.Sw.Stop() } catch { }
+                $j.SoSettled = $true
+            }
+            if (-not $pending) { break }
+            Start-Sleep -Milliseconds 15
         }
         $tasks = @($jobs | Where-Object { $_.Task } | ForEach-Object { $_.Task })
-        # 等到所有探测都完成或总预算用完（原来的 WaitAny 只等第一个完成的，慢一点的可达源会被误判 unreachable）
-        if ($tasks.Count) { try { [void][System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]$tasks, [int]$ProbeMs) } catch { } }
-        foreach ($j in $jobs) {
-            if ($j.Task) {
-                try {
-                    if ($j.Task.IsCompleted) {
-                        $rs = $j.Task.GetAwaiter().GetResult()
-                        if ($rs) { $j.Status = [int]$rs.StatusCode }
-                        if ($rs -and $rs.IsSuccessStatusCode) { $j.Ok = $true; $j.Ms = [int]$j.Sw.ElapsedMilliseconds }
-                        if ($rs) { $rs.Dispose() }
-                    }
-                } catch { }
-            }
-            try { $j.Sw.Stop() } catch { }
-            $log.Add('probe ' + $j.Url + ' via ' + $j.RouteLabel + ' -> ' + $(if ($j.Ok) { [string]$j.Ms + 'ms' } else { 'unreachable' }))
-        }
         # 阶段一收尾：取消未完成的探测任务并等待一小会儿，避免后台连接拖到下载阶段
         try { $cts.Cancel() } catch { }
         if ($tasks.Count) { try { [void][System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]$tasks, 500) } catch { } }
+        foreach ($j in $jobs) {
+            if (-not $j.SoSettled) { try { $j.Sw.Stop() } catch { } }
+            $log.Add('probe ' + $j.Url + ' via ' + $j.RouteLabel + ' -> ' + $(if ($j.Ok) { [string]$j.Ms + 'ms' } else { 'unreachable' }))
+        }
         # ---------- 1b. 吞吐取样 + 排序（B1） ----------
         # 首字节快不等于下载快：对首字节最快的头几个可达源读一小段（Range 0-(SampleBytes-1)），
         # 按"首字节耗时 + 整包大小/实测吞吐"排序。只读内存、不落盘；取样失败只降级，不阻断下载。
-        function Get-RankedUrls($jobs, [double]$minBps, [long]$expectedSize) {
+        function Get-RankedUrls($jobs, [double]$minBps) {
             $ranked = New-Object System.Collections.Generic.List[object]
             $okJobs = @($jobs | Where-Object { $_.Ok })
             if ($okJobs.Count -eq 0) { return @() }
@@ -326,7 +359,7 @@ if ($ordered.Count -gt 1) {
                 else { $slow += $j }
             }
             $hSorted = @($healthy | Sort-Object -Property @{ Expression = {
-                        if ($expectedSize -gt 0) { [double]$_.Ms + ([double]$expectedSize * 1000.0 / [math]::Max(1.0, [double]$_.SampleBps)) }
+                        if ([long]$_.ExpSize -gt 0) { [double]$_.Ms + ([double]$_.ExpSize * 1000.0 / [math]::Max(1.0, [double]$_.SampleBps)) }
                         else { -[double]$_.SampleBps }
                     } }, @{ Expression = { [int]$_.Ms } })
             foreach ($j in $hSorted) { [void]$ranked.Add($j) }
@@ -360,7 +393,7 @@ if ($ordered.Count -gt 1) {
                         $rq.Headers.Range = New-Object System.Net.Http.Headers.RangeHeaderValue(0, [int64]($SampleBytes - 1))
                         $t = $scli.SendAsync($rq, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $scts.Token)
                     } catch { }
-                    $sjobs += [pscustomobject]@{ Url = [string]$j.Url; RouteLabel = [string]$j.RouteLabel; Job = $j; Task = $t; Resp = $null; ReadTask = $null; Sw = $sw; Done = $false; State = 'fail'; Bps = 0.0; Bytes = 0; Ms = 0 }
+                    $sjobs += [pscustomobject]@{ Url = [string]$j.Url; RouteLabel = [string]$j.RouteLabel; AssetKind = [string]$j.AssetKind; Job = $j; Task = $t; Resp = $null; ReadTask = $null; Sw = $sw; Done = $false; State = 'fail'; Bps = 0.0; Bytes = 0; Ms = 0 }
                 }
                 $sloop = [Diagnostics.Stopwatch]::StartNew()
                 $sampledCancelled = $false
@@ -423,7 +456,7 @@ if ($ordered.Count -gt 1) {
                     if (-not $sj.Done) { $sj.State = 'timeout'; $sj.Done = $true }
                     if ($sj.Resp) { try { $sj.Resp.Dispose() } catch { } }
                     foreach ($jj in $jobs) {
-                        if ([string]$jj.Url -eq [string]$sj.Url -and [string]$jj.RouteLabel -eq [string]$sj.RouteLabel) {
+                        if ([string]$jj.Url -eq [string]$sj.Url -and [string]$jj.RouteLabel -eq [string]$sj.RouteLabel -and [string]$jj.AssetKind -eq [string]$sj.AssetKind) {
                             if ($sj.State -eq 'ok' -or $sj.State -eq 'slow') { $jj.SampleState = 'ok' } else { $jj.SampleState = $sj.State }
                             $jj.SampleBps = [double]$sj.Bps
                         }
@@ -431,7 +464,7 @@ if ($ordered.Count -gt 1) {
                     $msTxt = if ($sj.Ms -gt 0) { [string]$sj.Ms } else { [string][int]$sj.Sw.ElapsedMilliseconds }
                     $log.Add('sample ' + $sj.Url + ' via ' + $sj.RouteLabel + ' -> ' + [string]$sj.Bps + 'B/s (' + $msTxt + 'ms, ' + [string]$sj.Bytes + 'B, ' + $sj.State + ')')
                 }
-                $good = @(Get-RankedUrls $jobs $MinBps $ExpectedSize)
+                $good = @(Get-RankedUrls $jobs $MinBps)
             } catch {
                 $log.Add('sample error: ' + [string]$_.Exception.Message)
             } finally {
@@ -440,7 +473,7 @@ if ($ordered.Count -gt 1) {
             }
         } else {
             if ($good.Count -ge 1 -and $SampleBytes -gt 0) { $log.Add('sample skipped(only)') }
-            $good = @(Get-RankedUrls $jobs $MinBps $ExpectedSize)
+            $good = @(Get-RankedUrls $jobs $MinBps)
         }
         # M1 直连回退：代理下所有源都探不通时，用直连再探一次（只多一次探测预算）。
         if (-not $good.Count -and $proxyInfo.active) {
@@ -464,7 +497,7 @@ if ($ordered.Count -gt 1) {
                     } catch { }
                     $log.Add('direct ' + $j.Url + ' -> ' + $(if ($j.Ok) { [string]$j.Ms + 'ms' } else { 'unreachable' }))
                 }
-                $good = @(Get-RankedUrls $jobs $MinBps $ExpectedSize)
+                $good = @(Get-RankedUrls $jobs $MinBps)
             } catch { } finally {
                 try { if ($dcts) { $dcts.Dispose() } } catch { }
                 try { if ($dhttp) { $dhttp.Dispose() } } catch { }
@@ -483,18 +516,31 @@ if ($ordered.Count -gt 1) {
 $ok = $false
 $usedUrl = ''
 $usedRoute = [string]$proxyInfo.label
-# 尝试表就是排序后的候选（每个候选自带 Url 与路由 Info：代理 / 直连）。
-# 排序时 already 把代理与直连放进同一候选池并行竞速，这里不再按"源 × {代理,直连}"固定展开。
+$usedAssetKind = ''
+$usedName = ''
+$lastPart = ''
+# 尝试表就是排序后的候选（每个候选自带 资产 / Url / 路由 Info），代理、直连、setup、wrapper 同池竞争。
 $attempts = @($ordered)
+$curPart = [string]$PartPath
 foreach ($a in $attempts) {
     $u = [string]$a.Url
     $pi = $a.Info
     $routeLabel = [string]$a.RouteLabel
+    $asset = $a.Asset
+    $outPath = [string]$a.Out
+    $partPath = [string]$a.Part
+    $expSize = [long]$a.ExpSize
+    # 换资产：上一个资产留下的 .part 不再有用，先删掉再开始新资产（R6）
+    if ($lastPart -and $lastPart -ne $partPath) {
+        try { if (Test-Path -LiteralPath $lastPart) { Remove-Item -LiteralPath $lastPart -Force -ErrorAction SilentlyContinue } } catch { }
+    }
+    $lastPart = $partPath
+    $curPart = $partPath
     $log.Add('attempt ' + $u + ' via ' + $routeLabel)
     if ($Token -and $Token.IsCancellationRequested) { return (Fail 'CANCELLED') }
     $existing = 0
-    try { if (Test-Path -LiteralPath $PartPath) { $existing = [int64](Get-Item -LiteralPath $PartPath).Length } } catch { $existing = 0 }
-    if ($ExpectedSize -gt 0 -and $existing -ge $ExpectedSize) { break }
+    try { if (Test-Path -LiteralPath $partPath) { $existing = [int64](Get-Item -LiteralPath $partPath).Length } } catch { $existing = 0 }
+    if ($expSize -gt 0 -and $existing -ge $expSize) { break }
     $req = [System.Net.HttpWebRequest]::Create([string]$u)
     [void](Set-RequestProxy $req $pi)
     $req.Method = 'GET'
@@ -508,7 +554,7 @@ foreach ($a in $attempts) {
     catch [System.Net.WebException] {
         $st = 0
         try { if ($_.Exception.Response) { $st = [int]$_.Exception.Response.StatusCode } } catch { }
-        if ($st -eq 416) { try { Remove-Item -LiteralPath $PartPath -Force -ErrorAction SilentlyContinue } catch { } }
+        if ($st -eq 416) { try { Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue } catch { } }
         $log.Add($u + ' -> ' + $st + ' / connect-or-stall')
         continue
     } catch {
@@ -532,16 +578,16 @@ foreach ($a in $attempts) {
         }
         if (-not $append) {
             $existing = 0
-            try { if (Test-Path -LiteralPath $PartPath) { Remove-Item -LiteralPath $PartPath -Force -ErrorAction SilentlyContinue } } catch { }
+            try { if (Test-Path -LiteralPath $partPath) { Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue } } catch { }
         }
         $len = [int64]$resp.ContentLength
         $total = if ($len -ge 0) { $len + $existing } else { [int64]0 }
-        if ($ExpectedSize -gt 0 -and $total -gt 0 -and $total -ne $ExpectedSize) {
-            $log.Add($u + ' -> size ' + $total + ' != ' + $ExpectedSize); continue
+        if ($expSize -gt 0 -and $total -gt 0 -and $total -ne $expSize) {
+            $log.Add($u + ' -> size ' + $total + ' != ' + $expSize); continue
         }
         if ($MaxBytes -gt 0 -and $total -gt $MaxBytes) { return (Fail 'TOO_LARGE') }
         $mode = if ($append) { [IO.FileMode]::Append } else { [IO.FileMode]::Create }
-        $fs = [IO.File]::Open($PartPath, $mode, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        $fs = [IO.File]::Open($partPath, $mode, [IO.FileAccess]::Write, [IO.FileShare]::None)
         $stream = $resp.GetResponseStream()
         $buf = New-Object byte[] 65536
         $recv = $existing
@@ -557,7 +603,7 @@ foreach ($a in $attempts) {
             if ($MaxBytes -gt 0 -and $recv -gt $MaxBytes) { throw 'TOO_LARGE' }
             if ($SwitchWindowSec -gt 0 -and $winSw.Elapsed.TotalSeconds -ge [double]$SwitchWindowSec) {
                 $winRate = ($recv - $winBytes) / [math]::Max(0.001, $winSw.Elapsed.TotalSeconds)
-                $remain = if ($ExpectedSize -gt 0) { [int64]$ExpectedSize - [int64]$recv } else { [int64]999999999 }
+                $remain = if ($expSize -gt 0) { [int64]$expSize - [int64]$recv } else { [int64]999999999 }
                 if ($winRate -lt [double]$MinBps -and $remain -gt (4.0 * [double]$MinBps * [double]$SwitchWindowSec)) {
                     $log.Add('slow ' + [int]$winRate + 'B/s -> switch')
                     throw 'SLOW_SWITCH'
@@ -571,14 +617,16 @@ foreach ($a in $attempts) {
         $stream.Dispose(); $stream = $null
         $resp.Close()
         $got = [int64]0
-        try { $got = (Get-Item -LiteralPath $PartPath).Length } catch { $got = $recv }
-        if ($ExpectedSize -gt 0 -and $got -ne $ExpectedSize) {
-            $log.Add($u + ' -> incomplete ' + $got + '/' + $ExpectedSize)
+        try { $got = (Get-Item -LiteralPath $partPath).Length } catch { $got = $recv }
+        if ($expSize -gt 0 -and $got -ne $expSize) {
+            $log.Add($u + ' -> incomplete ' + $got + '/' + $expSize)
             continue
         }
         $ok = $true
         $usedUrl = [string]$u
         $usedRoute = $routeLabel
+        $usedAssetKind = [string]$asset.Kind
+        $usedName = [string]$asset.Name
         break
     } catch {
         $msg = [string]$_.Exception.Message
@@ -602,16 +650,16 @@ if (-not $ok) { return (Fail 'NO_SOURCE' $true) }
 
 # ---------- 3. 收尾：.part 转正 + 整体哈希 ----------
 try {
-    if (Test-Path -LiteralPath $OutPath) { Remove-Item -LiteralPath $OutPath -Force -ErrorAction SilentlyContinue }
-    Move-Item -LiteralPath $PartPath -Destination $OutPath -Force
+    if (Test-Path -LiteralPath $outPath) { Remove-Item -LiteralPath $outPath -Force -ErrorAction SilentlyContinue }
+    Move-Item -LiteralPath $partPath -Destination $outPath -Force
 } catch {
     return (Fail ('MOVE ' + (($_.Exception.Message -split "`r?`n")[0])))
 }
 $size = 0
-try { $size = (Get-Item -LiteralPath $OutPath).Length } catch { }
+try { $size = (Get-Item -LiteralPath $outPath).Length } catch { }
 $hex = ''
-try { $hex = (Get-FileHash -LiteralPath $OutPath -Algorithm SHA256).Hash.ToLowerInvariant() } catch { }
-return [pscustomobject]@{ ok = $true; err = ''; sha256 = $hex; size = $size; url = $usedUrl; proxy = $usedRoute; log = @($log) }
+try { $hex = (Get-FileHash -LiteralPath $outPath -Algorithm SHA256).Hash.ToLowerInvariant() } catch { }
+return [pscustomobject]@{ ok = $true; err = ''; sha256 = $hex; size = $size; url = $usedUrl; proxy = $usedRoute; assetKind = $usedAssetKind; name = $usedName; outPath = $outPath; log = @($log) }
 '@
 
 # ---------- 检查更新（异步） ----------
@@ -801,6 +849,23 @@ function Initialize-UpdatePartResume {
     return $resume
 }
 
+# ---------- 下载残留清理（B3 多资产）：清掉每个资产的 out/.part/.meta 与解包目录 ----------
+# 成功时可保留选中资产的文件与解包目录（KeepOut / KeepUnpack）；其余一律清掉。
+function Clear-UpdateDownloadResidues {
+    param($Ctx, [string]$KeepOut = '', [string]$KeepUnpack = '')
+    if (-not $Ctx) { return }
+    foreach ($a in @($Ctx.Assets)) {
+        if (-not $a) { continue }
+        $out = [string]$a.Out
+        if ($out -and $out -ne $KeepOut) { try { if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue } } catch { } }
+        foreach ($p in @([string]$a.Part, [string]$a.Meta)) {
+            if ($p) { try { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue } } catch { } }
+        }
+        $ud = [string]$a.UnpackDir
+        if ($ud -and $ud -ne $KeepUnpack) { try { Remove-UpdateUnpackDir $ud } catch { } }
+    }
+}
+
 # ---------- 退出清理（R7）：有下载在跑 → 同取消清理；没有 → 清掉所有 .part* ----------
 function Clear-UpdateTempOnExit {
     try {
@@ -808,8 +873,7 @@ function Clear-UpdateTempOnExit {
             try { if ($script:UpdateCtx.Cts) { $script:UpdateCtx.Cts.Cancel() } } catch { }
             try { $script:UpdateCtx.PS.Stop() } catch { }
             try { $script:UpdateCtx.PS.Dispose() } catch { }
-            Remove-UpdateDownloadResidue -Out $script:UpdateCtx.Out -Part $script:UpdateCtx.Part -Meta $script:UpdateCtx.Meta
-            try { Remove-UpdateUnpackDir $script:UpdateCtx.UnpackDir } catch { }
+            Clear-UpdateDownloadResidues -Ctx $script:UpdateCtx
             $script:UpdateCtx = $null
         } else {
             $root = Get-UpdateUnpackRoot
@@ -824,7 +888,7 @@ function Clear-UpdateTempOnExit {
     } catch { }
 }
 
-# ---------- 下载残留清理（单流）：out / .part / .part.meta 一起清 ----------
+# ---------- 下载残留清理（单流旧助手）：out / .part / .part.meta 一起清 ----------
 function Remove-UpdateDownloadResidue {
     param([string]$Out, [string]$Part, [string]$Meta)
     foreach ($p in @($Out, $Part, $Meta)) {
@@ -833,53 +897,65 @@ function Remove-UpdateDownloadResidue {
 }
 
 # ---------- 下载（异步，边下边算进度） ----------
+# B3：一次下载可以带多个资产（setup 主资产 + wrapper 回退包），worker 把「资产 × URL × 路由」
+# 放进同一候选池实测竞速，按预计总耗时选资产与源；不再固定先 setup 全源失败才换 wrapper。
 function Start-UpdateDownload {
-    param(
-        [string]$Name, [string[]]$Urls, [string]$Sha256, [long]$Size,
-        [string]$Kind = 'setup', [hashtable]$Fallback = $null,
-        [string]$InnerName = '', [string]$InnerSha256 = '', [long]$InnerSize = 0
-    )
+    param([object[]]$Assets)
     if ($script:UpdateCtx) { Write-AppLog '已有下载/检查任务在进行' 'WARN'; return }
-    # 资产名只取文件名，杜绝用 ../ 之类写到目录外
-    $Name = Split-Path -Leaf ([string]$Name)
-    $safe = ($Name -replace '[\\/:*?"<>|]', '_')
-    if (-not $safe) { $safe = 'PerfCapture-update.exe' }
     $dir = Join-Path $env:TEMP 'PerfCapture\updates'
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-    $out = Join-Path $dir $safe
-    $part = $out + '.part'
-    $meta = $part + '.meta'
-    # .part 续传（R4）：续传身份由 .part.meta 证明（期望 sha256 + size）；
-    # meta 缺失/不符、或已有 .part 已达到期望体积 → 删掉 .part+meta 重下，不拿旧版本/别的资产的半截包续写。
-    try { [void](Initialize-UpdatePartResume -Part $part -Meta $meta -Sha256 $Sha256 -Size $Size) } catch { }
-    if (Test-Path $out) { Remove-Item $out -Force -ErrorAction SilentlyContinue }
-    # wrapper 的内层 exe 落到受控的 unpack-<版本> 目录，安装启动后再清掉。
-    $unpackDir = ''
-    if ($Kind -eq 'wrapper') {
-        $vm = [regex]::Match($safe, '^PerfCapture-Update-(\d+\.\d+\.\d+)\.zip$')
-        $v = if ($vm.Success) { $vm.Groups[1].Value } else { 'unknown' }
-        $unpackDir = Join-Path $dir ('unpack-' + $v)
-        Remove-UpdateUnpackDir $unpackDir
+    $prep = New-Object System.Collections.ArrayList
+    foreach ($a in @($Assets)) {
+        if (-not $a) { continue }
+        $kind = if ($a.Kind) { [string]$a.Kind } else { 'setup' }
+        # 资产名只取文件名，杜绝用 ../ 之类写到目录外
+        $nm = [string](Split-Path -Leaf ([string]$a.Name))
+        $safe = ($nm -replace '[\\/:*?"<>|]', '_')
+        if (-not $safe) { $safe = 'PerfCapture-update.exe' }
+        $allowed = @()
+        foreach ($u in @($a.Urls)) {
+            if ($u -and (Test-UpdateHost $u) -and ($allowed -notcontains [string]$u)) { $allowed += [string]$u }
+        }
+        if (-not $allowed.Count) { continue }
+        $out = Join-Path $dir $safe
+        $part = $out + '.part'
+        $meta = $part + '.meta'
+        $sha = ([string]$a.Sha256).ToLowerInvariant()
+        $sz = [long]$a.Size
+        # .part 续传（R4）：每个资产各有一份 meta；缺失/不符/已满 → 删掉重下
+        try { [void](Initialize-UpdatePartResume -Part $part -Meta $meta -Sha256 $sha -Size $sz) } catch { }
+        if (Test-Path $out) { Remove-Item $out -Force -ErrorAction SilentlyContinue }
+        # wrapper 的内层 exe 落到受控的 unpack-<版本> 目录，安装启动后再清掉。
+        $unpackDir = ''
+        if ($kind -eq 'wrapper') {
+            $vm = [regex]::Match($safe, '^PerfCapture-Update-(\d+\.\d+\.\d+)\.zip$')
+            $v = if ($vm.Success) { $vm.Groups[1].Value } else { 'unknown' }
+            $unpackDir = Join-Path $dir ('unpack-' + $v)
+            Remove-UpdateUnpackDir $unpackDir
+        }
+        [void]$prep.Add([pscustomobject]@{
+                Kind = $kind; Name = $nm; Safe = $safe; Urls = $allowed
+                Size = $sz; Sha256 = $sha
+                InnerName = [string]$a.InnerName; InnerSize = [long]$a.InnerSize; InnerSha256 = ([string]$a.InnerSha256).ToLowerInvariant()
+                Out = $out; Part = $part; Meta = $meta; UnpackDir = $unpackDir
+            })
     }
-    $allowed = @()
-    foreach ($u in @($Urls)) {
-        if ($u -and (Test-UpdateHost $u) -and ($allowed -notcontains $u)) { $allowed += [string]$u }
-    }
-    if (-not $allowed.Count) {
-        Remove-UpdateUnpackDir $unpackDir
+    if (-not $prep.Count) {
         $script:UpdateState = 'error'
         Send-UpdateState @{ state = 'error'; detail = 'url'; hint = 'update.hint.offline' }
         return
+    }
+    $passAssets = @()
+    foreach ($a in $prep) {
+        $passAssets += @{ Kind = $a.Kind; Name = $a.Name; Urls = @($a.Urls); Size = $a.Size; Sha256 = $a.Sha256; InnerName = $a.InnerName; InnerSize = $a.InnerSize; InnerSha256 = $a.InnerSha256 }
     }
 
     $cts = New-Object System.Threading.CancellationTokenSource
     $ps = [PowerShell]::Create()
     [void]$ps.AddScript($script:UpdateDownloadScript)
-    [void]$ps.AddParameter('Urls', $allowed)
-    [void]$ps.AddParameter('OutPath', $out)
-    [void]$ps.AddParameter('PartPath', $part)
+    [void]$ps.AddParameter('Assets', $passAssets)
+    [void]$ps.AddParameter('OutDir', $dir)
     [void]$ps.AddParameter('MaxBytes', $script:UpdateMaxAssetBytes)
-    [void]$ps.AddParameter('ExpectedSize', $Size)
     [void]$ps.AddParameter('AllowedHosts', $script:UpdateAllowedHosts)
     [void]$ps.AddParameter('Token', $cts.Token)
     # 探测 6 秒定序、取样 2 秒（B1）；单次读 12 秒无数据即换源（更新包 12 MB，12 秒没有任何字节就说明这条连接废了）；
@@ -893,17 +969,16 @@ function Start-UpdateDownload {
     [void]$ps.AddParameter('SwitchWindowSec', 6)
     [void]$ps.AddParameter('NetProxyHelper', $script:NetProxyHelper)
     $handle = $ps.BeginInvoke()
+    $first = $prep[0]
     $script:UpdateState = 'downloading'
     $script:UpdateCtx = @{
-        Kind = 'download'; PS = $ps; Handle = $handle; Out = $out; Part = $part; Meta = $meta
-        Sha = $Sha256; Size = $Size; Url = $allowed[0]; Urls = $allowed
-        AssetKind = $Kind; Fallback = $Fallback; UnpackDir = $unpackDir
-        InnerName = $InnerName; InnerSha256 = $InnerSha256; InnerSize = $InnerSize
+        Kind = 'download'; PS = $ps; Handle = $handle; Assets = @($prep)
         Cts = $cts; LastBytes = 0; LastAt = (Get-Date); Samples = $null
     }
-    $tag = if ($Kind -eq 'wrapper') { 'jsDelivr 回退包' } else { '更新包' }
-    Send-UpdateState @{ state = 'downloading'; progress = 0; name = $safe; source = $allowed[0]; assetKind = $Kind }
-    Write-AppLog ("开始下载$tag（$($allowed.Count) 个源）: " + ($allowed -join ' | '))
+    Send-UpdateState @{ state = 'downloading'; progress = 0; name = $first.Safe; source = $first.Urls[0]; assetKind = $first.Kind }
+    $allSrc = @()
+    foreach ($a in $prep) { $allSrc += $a.Urls }
+    Write-AppLog ("开始下载更新（$($prep.Count) 个资产、$($allSrc.Count) 个候选源）: " + ($allSrc -join ' | '))
 
     Stop-UpdateTimer
     $timer = New-Object System.Windows.Forms.Timer
@@ -918,7 +993,7 @@ function Start-UpdateDownload {
 function Complete-UpdateDownload {
     param($Ctx)
     $res = $null
-    try { $res = @($Ctx.PS.EndInvoke($Ctx.Handle))[0] } catch { $res = [pscustomobject]@{ ok = $false; err = $_.Exception.Message; sha256 = ''; size = 0 } }
+    try { $res = @($Ctx.PS.EndInvoke($Ctx.Handle))[0] } catch { $res = [pscustomobject]@{ ok = $false; err = $_.Exception.Message; sha256 = ''; size = 0; assetKind = ''; log = @() } }
     try { $Ctx.PS.Dispose() } catch { }
     Stop-UpdateTimer
     $script:UpdateCtx = $null
@@ -929,27 +1004,14 @@ function Complete-UpdateDownload {
 
     if ($err) {
         if ($err -eq 'CANCELLED') {
-            Remove-UpdateDownloadResidue -Out $Ctx.Out -Part $Ctx.Part -Meta $Ctx.Meta
-            Remove-UpdateUnpackDir $Ctx.UnpackDir
+            Clear-UpdateDownloadResidues -Ctx $Ctx
             Write-AppLog '用户取消了下载'
             $script:UpdateState = 'idle'
             Send-UpdateState @{ state = 'idle'; detail = 'cancelled' }
             return
         }
-        # setup 全源失败 → 用已验签清单里的 wrapper 再走一次；老版本清单无此资产时行为不变。
-        if ($Ctx.Fallback) {
-            $fb = $Ctx.Fallback
-            Write-AppLog ("setup 资产全源失败（$err），改用 jsDelivr 回退包 $($fb.Name)") 'WARN'
-            # 换资产：旧资产的 .part/.meta 不再有用，先清掉再下回退包（R6）
-            Remove-UpdateDownloadResidue -Out $Ctx.Out -Part $Ctx.Part -Meta $Ctx.Meta
-            Remove-UpdateUnpackDir $Ctx.UnpackDir
-            Start-UpdateDownload -Name ([string]$fb.Name) -Urls @($fb.Urls) -Sha256 ([string]$fb.Sha256) `
-                -Size ([long]$fb.Size) -Kind 'wrapper' -Fallback $null `
-                -InnerName ([string]$fb.InnerName) -InnerSha256 ([string]$fb.InnerSha256) -InnerSize ([long]$fb.InnerSize)
-            return
-        }
-        Remove-UpdateUnpackDir $Ctx.UnpackDir
-        # 换源在 worker 内部完成（同一个 .part 接力），这里只负责如实汇报每个源的结果。
+        Clear-UpdateDownloadResidues -Ctx $Ctx
+        # 换源/换资产都在 worker 内部完成，这里只负责如实汇报每个候选的结果。
         $trail = ''
         if ($res -and $res.log) { $trail = '；' + (@($res.log) -join '；') }
         Write-AppLog ('下载失败: ' + $err + '；proxy=' + [string]$res.proxy + $trail) 'WARN'
@@ -958,46 +1020,50 @@ function Complete-UpdateDownload {
         return
     }
 
+    # B3：按 worker 回报的 assetKind 取对应资产元数据（setup / wrapper 同池竞速后由实测选出）
+    $asset = $null
+    foreach ($a in @($Ctx.Assets)) { if ([string]$a.Kind -eq [string]$res.assetKind) { $asset = $a; break } }
+    if (-not $asset) { $asset = @($Ctx.Assets)[0] }
+    $assetOut = [string]$asset.Out
     $script:UpdateState = 'verifying'
-    Send-UpdateState @{ state = 'verifying'; name = (Split-Path $Ctx.Out -Leaf) }
+    Send-UpdateState @{ state = 'verifying'; name = (Split-Path $assetOut -Leaf) }
 
-    # 本地完整性校验：脚本边下边算的 SHA-256 + 落盘大小，都要和已验签清单一致
+    # 本地完整性校验：worker 边下边算的 SHA-256 + 落盘大小，都要和已验签清单里该资产一致
     $actual = 0
     $okSize = $true
-    try { $actual = (Get-Item -LiteralPath $Ctx.Out).Length } catch { $okSize = $false }
-    if ($Ctx.Size -gt 0) {
-        $okSize = ($okSize -and $actual -eq $Ctx.Size -and [long]$res.size -eq $Ctx.Size)
-        if (-not $okSize) { Write-AppLog ("资产大小不符: 期望 $($Ctx.Size)，落盘 $actual，流 $($res.size)") 'WARN' }
+    try { $actual = (Get-Item -LiteralPath $assetOut).Length } catch { $okSize = $false }
+    if ($asset.Size -gt 0) {
+        $okSize = ($okSize -and $actual -eq $asset.Size -and [long]$res.size -eq $asset.Size)
+        if (-not $okSize) { Write-AppLog ("资产大小不符: 期望 $($asset.Size)，落盘 $actual，流 $($res.size)") 'WARN' }
     }
     $okHash = $true
-    if ($Ctx.Sha) {
-        $okHash = ([string]$res.sha256).ToLowerInvariant() -eq ([string]$Ctx.Sha).ToLowerInvariant()
-        if (-not $okHash) { Write-AppLog ("SHA-256 不符: 期望 $($Ctx.Sha)，实际 $($res.sha256)") 'WARN' }
+    if ($asset.Sha256) {
+        $okHash = ([string]$res.sha256).ToLowerInvariant() -eq ([string]$asset.Sha256).ToLowerInvariant()
+        if (-not $okHash) { Write-AppLog ("SHA-256 不符: 期望 $($asset.Sha256)，实际 $($res.sha256)") 'WARN' }
     }
     if (-not ($okSize -and $okHash)) {
-        Remove-UpdateDownloadResidue -Out $Ctx.Out -Part $Ctx.Part -Meta $Ctx.Meta
-        Remove-UpdateUnpackDir $Ctx.UnpackDir
+        Clear-UpdateDownloadResidues -Ctx $Ctx
         $script:UpdateState = 'error'
         Send-UpdateState @{ state = 'error'; detail = 'integrity'; hint = 'update.hint.tampered' }
         return
     }
 
-    $readyPath = $Ctx.Out
-    $readySha = $Ctx.Sha
-    $readyName = Split-Path $Ctx.Out -Leaf
-    if ($Ctx.AssetKind -eq 'wrapper') {
+    $readyPath = $assetOut
+    $readySha = $asset.Sha256
+    $readyName = Split-Path $assetOut -Leaf
+    if ($asset.Kind -eq 'wrapper') {
         $script:UpdateState = 'verifying'
-        Send-UpdateState @{ state = 'verifying'; name = $Ctx.InnerName }
+        Send-UpdateState @{ state = 'verifying'; name = $asset.InnerName }
         try {
             $meta = @{
-                Kind = 'wrapper'; InnerName = [string]$Ctx.InnerName
-                InnerSize = [long]$Ctx.InnerSize; InnerSha256 = [string]$Ctx.InnerSha256
+                Kind = 'wrapper'; InnerName = [string]$asset.InnerName
+                InnerSize = [long]$asset.InnerSize; InnerSha256 = [string]$asset.InnerSha256
             }
-            $readyPath = Expand-UpdateWrapper -ZipPath $Ctx.Out -Dest $Ctx.UnpackDir -Info $meta
-            $readySha = [string]$Ctx.InnerSha256
-            $readyName = [string]$Ctx.InnerName
+            $readyPath = Expand-UpdateWrapper -ZipPath $assetOut -Dest ([string]$asset.UnpackDir) -Info $meta
+            $readySha = [string]$asset.InnerSha256
+            $readyName = [string]$asset.InnerName
         } catch {
-            Remove-UpdateUnpackDir $Ctx.UnpackDir
+            Clear-UpdateDownloadResidues -Ctx $Ctx
             Write-AppLog ("回退包解包失败: " + $_.Exception.Message) 'WARN'
             $script:UpdateState = 'error'
             Send-UpdateState @{ state = 'error'; detail = 'unpack'; hint = 'update.hint.tampered' }
@@ -1005,11 +1071,10 @@ function Complete-UpdateDownload {
         }
     }
 
-    # 下载已转正，续传身份文件不再需要（R6）
-    if ($Ctx.Meta -and (Test-Path -LiteralPath $Ctx.Meta)) { try { Remove-Item -LiteralPath $Ctx.Meta -Force -ErrorAction SilentlyContinue } catch { } }
-
+    # 成功（R6）：保留选中资产的文件与解包目录；其它资产的 .part/.meta/out 与解包目录全部清掉
+    Clear-UpdateDownloadResidues -Ctx $Ctx -KeepOut $assetOut -KeepUnpack ([string]$asset.UnpackDir)
     $script:UpdateState = 'ready'
-    Send-UpdateState @{ state = 'ready'; name = $readyName; path = $readyPath; sha256 = $readySha; assetKind = $Ctx.AssetKind }
+    Send-UpdateState @{ state = 'ready'; name = $readyName; path = $readyPath; sha256 = $readySha; assetKind = $asset.Kind }
     Write-AppLog ("更新包已下载并通过本地校验: $readyPath（源 " + [string]$res.url + "，proxy=" + [string]$res.proxy + "）")
 }
 
@@ -1035,15 +1100,22 @@ function Invoke-UpdateTick {
     }
 
     if ($ctx.Kind -eq 'download') {
-        $len = 0
-        # 进度读 .part：下载期间数据只写 .part，完成后 worker 才把它转正。
-        try {
-            if ($ctx.Part -and (Test-Path -LiteralPath $ctx.Part)) { $len = (Get-Item -LiteralPath $ctx.Part).Length }
-            elseif (Test-Path -LiteralPath $ctx.Out) { $len = (Get-Item -LiteralPath $ctx.Out).Length }
-        } catch { }
+        $len = [int64]0
+        $size = [int64]0
+        $name = ''
+        # 进度读各资产的 .part（下载期间数据只写 .part，完成后 worker 才转正）；取已写字节最多的资产作为显示对象
+        foreach ($a in @($ctx.Assets)) {
+            $l = [int64]0
+            try {
+                if ($a.Part -and (Test-Path -LiteralPath $a.Part)) { $l = [int64](Get-Item -LiteralPath $a.Part).Length }
+                elseif ($a.Out -and (Test-Path -LiteralPath $a.Out)) { $l = [int64](Get-Item -LiteralPath $a.Out).Length }
+            } catch { }
+            if ($l -gt $len) { $len = $l; $size = [long]$a.Size; $name = [string]$a.Safe }
+        }
+        if (-not $name -and @($ctx.Assets).Count) { $name = [string]@($ctx.Assets)[0].Safe; if ($size -le 0) { $size = [long]@($ctx.Assets)[0].Size } }
         if ($len -ne $ctx.LastBytes) { $ctx.LastBytes = $len; $ctx.LastAt = Get-Date }
         $pct = 0
-        if ($ctx.Size -gt 0) { $pct = [int][Math]::Min(99, [Math]::Floor(100.0 * $len / $ctx.Size)) }
+        if ($size -gt 0) { $pct = [int][Math]::Min(99, [Math]::Floor(100.0 * $len / $size)) }
         # 速度/剩余时间：用最近若干次采样的增量算，单次抖动不会让数字乱跳。
         if (-not $ctx.Samples) { $ctx.Samples = New-Object System.Collections.Generic.Queue[object] }
         $ctx.Samples.Enqueue(@((Get-Date), $len))
@@ -1058,18 +1130,17 @@ function Invoke-UpdateTick {
                 if ($delta -gt 0) { $bps = [int64]($delta / $dt) }
             }
         }
-        if ($bps -gt 0 -and $ctx.Size -gt $len) { $eta = [int][Math]::Ceiling(($ctx.Size - $len) / [double]$bps) }
-        Send-UpdateState @{ state = 'downloading'; progress = $pct; received = $len; size = $ctx.Size; bps = $bps; eta = $eta; name = (Split-Path $ctx.Out -Leaf) }
+        if ($bps -gt 0 -and $size -gt $len) { $eta = [int][Math]::Ceiling(($size - $len) / [double]$bps) }
+        Send-UpdateState @{ state = 'downloading'; progress = $pct; received = $len; size = $size; bps = $bps; eta = $eta; name = $name }
         if ($ctx.Handle.IsCompleted) { Complete-UpdateDownload -Ctx $ctx; return }
         # 停滞看门狗：60 秒没有任何新增（探测 6s+取样 2s、单次读 20s 都在其内）就整体放弃。
-        # 换源由 worker 内部用同一个 .part 接力完成，这里只在「连 worker 都卡住」时兜底。
+        # 换源/换资产由 worker 内部接力完成，这里只在「连 worker 都卡住」时兜底。
         if (((Get-Date) - $ctx.LastAt).TotalSeconds -gt 60) {
             Write-AppLog '下载停滞超过 60 秒，放弃本次下载' 'WARN'
             try { $ctx.Cts.Cancel() } catch { }
             try { $ctx.PS.Stop() } catch { }
             try { $ctx.PS.Dispose() } catch { }
-            Remove-UpdateDownloadResidue -Out $ctx.Out -Part $ctx.Part -Meta $ctx.Meta
-            try { Remove-UpdateUnpackDir $ctx.UnpackDir } catch { }
+            Clear-UpdateDownloadResidues -Ctx $ctx
             $script:UpdateCtx = $null
             Stop-UpdateTimer
             $script:UpdateState = 'error'
@@ -1216,14 +1287,16 @@ function Invoke-UpdateCommand {
         'checkUpdate' { Start-UpdateCheck -Reason 'manual' }
         'downloadUpdate' {
             # 资产信息以验签后的清单为准，不直接信 UI 传来的参数（UI 只负责发起动作）。
+            # B3：setup 与 wrapper 两个资产一起交给下载引擎同池实测竞速，不再固定先 setup 后 wrapper。
             $offer = $script:UpdateOffer
             if ($offer -and $offer.Primary) {
-                Start-UpdateDownload -Name ([string]$offer.Primary.Name) -Urls @($offer.Primary.Urls) `
-                    -Sha256 ([string]$offer.Primary.Sha256) -Size ([long]$offer.Primary.Size) `
-                    -Kind 'setup' -Fallback $offer.Fallback
+                $assets = @()
+                $assets += $offer.Primary
+                if ($offer.Fallback) { $assets += $offer.Fallback }
+                Start-UpdateDownload -Assets $assets
             } else {
                 $urls = @($Msg.urls | Where-Object { $_ })
-                Start-UpdateDownload -Name ([string]$Msg.name) -Urls $urls -Sha256 ([string]$Msg.sha256) -Size ([long]$Msg.size)
+                Start-UpdateDownload -Assets @(@{ Kind = 'setup'; Name = [string]$Msg.name; Urls = $urls; Size = [long]$Msg.size; Sha256 = [string]$Msg.sha256; InnerName = ''; InnerSize = 0; InnerSha256 = '' })
             }
         }
         'cancelUpdate' {
@@ -1231,9 +1304,8 @@ function Invoke-UpdateCommand {
                 try { if ($script:UpdateCtx.Cts) { $script:UpdateCtx.Cts.Cancel() } } catch { }
                 try { $script:UpdateCtx.PS.Stop() } catch { }
                 try { $script:UpdateCtx.PS.Dispose() } catch { }
-                # 取消后不留半截文件（含 .part/.part.meta），免得下次续到一个用户以为已取消的包上
-                try { Remove-UpdateDownloadResidue -Out $script:UpdateCtx.Out -Part $script:UpdateCtx.Part -Meta $script:UpdateCtx.Meta } catch { }
-                try { Remove-UpdateUnpackDir $script:UpdateCtx.UnpackDir } catch { }
+                # 取消后不留半截文件（含各资产的 .part/.part.meta 与解包目录），免得下次续到用户以为已取消的包上
+                try { Clear-UpdateDownloadResidues -Ctx $script:UpdateCtx } catch { }
                 $script:UpdateCtx = $null
             }
             Stop-UpdateTimer

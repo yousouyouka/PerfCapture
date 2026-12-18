@@ -19,6 +19,27 @@ Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 . (Join-Path $repoRoot 'src\app\68-UpdateWrapper.ps1')
 
+# 探针专用：mock 走 HTTPS（下载 worker 的 Test-Host 要求 https），仅本测试进程接受自签证书
+try {
+    Add-Type -TypeDefinition @'
+using System.Net.Http;
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
+public static class B140Tls {
+    public static bool Accept(object s, X509Certificate c, X509Chain ch, SslPolicyErrors e) { return true; }
+    public static bool AcceptHttp(HttpRequestMessage req, X509Certificate2 cert, X509Chain chain, SslPolicyErrors errors) { return true; }
+}
+'@ -Language CSharp -ErrorAction Stop
+} catch { }
+[System.Net.ServicePointManager]::ServerCertificateValidationCallback = [System.Net.Security.RemoteCertificateValidationCallback][B140Tls]::Accept
+[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+$certPass = 'perfcap-probe'
+$rsaKey = [System.Security.Cryptography.RSA]::Create(2048)
+$certReq = New-Object System.Security.Cryptography.X509Certificates.CertificateRequest('CN=127.0.0.1', $rsaKey, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+$selfCert = $certReq.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1), [DateTimeOffset]::UtcNow.AddDays(30))
+$certPfx = $selfCert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx, $certPass)
+$selfCert.Dispose(); $rsaKey.Dispose()
+
 # ---------- 1. 造内层 Setup 与 wrapper ----------
 $setupName = 'PerfCapture-Setup-2.1.9.exe'
 $setupPath = Join-Path $work $setupName
@@ -79,9 +100,10 @@ try { $null = Expand-UpdateWrapper $wrapperPath $outside $info2 } catch { $err2 
 Assert ($err2 -eq 'UNPACK_PATH') '拒绝解包到更新目录之外' '解包目录没有限制'
 Remove-UpdateUnpackDir $dest
 
-# ---------- 3. 端到端：setup 全源 404 → 自动改下 wrapper → 解压 → ready ----------
+# ---------- 3. 端到端：setup 404 + wrapper 健康 → 同池竞速选中 wrapper → 解压 → ready ----------
 $serverCode = @'
-param([hashtable]$State, [byte[]]$WrapperBytes)
+param([hashtable]$State, [byte[]]$WrapperBytes, [byte[]]$Pfx, [string]$PfxPass)
+$serverCert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($Pfx, $PfxPass)
 $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
 $listener.Start()
 $State.port = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
@@ -90,7 +112,9 @@ while (-not $State.stop) {
     try { if (-not $listener.Pending()) { Start-Sleep -Milliseconds 30; continue } } catch { break }
     try { $client = $listener.AcceptTcpClient() } catch { break }
     try {
-        $ns = $client.GetStream()
+        $ssl = New-Object System.Net.Security.SslStream($client.GetStream(), $false)
+        $ssl.AuthenticateAsServer($serverCert, $false, [System.Security.Authentication.SslProtocols]::Tls12, $false)
+        $ns = $ssl
         $ns.ReadTimeout = 5000
         $buf = New-Object byte[] 8192
         $read = $ns.Read($buf, 0, $buf.Length)
@@ -113,7 +137,7 @@ try { $listener.Stop() } catch { }
 '@
 $state = @{ ready = $false; stop = $false; port = 0; hits = 0 }
 $sps = [PowerShell]::Create()
-[void]$sps.AddScript($serverCode).AddArgument($state).AddArgument([byte[]]([IO.File]::ReadAllBytes($wrapperPath)))
+[void]$sps.AddScript($serverCode).AddArgument($state).AddArgument([byte[]]([IO.File]::ReadAllBytes($wrapperPath))).AddArgument($certPfx).AddArgument($certPass)
 $sh = $sps.BeginInvoke()
 for ($i = 0; $i -lt 100 -and -not $state.ready; $i++) { Start-Sleep -Milliseconds 30 }
 Assert $state.ready '本地 mock 源就绪' 'mock 源启动失败'
@@ -128,6 +152,23 @@ function Save-Config { }
 Add-Type -AssemblyName System.Windows.Forms
 . (Join-Path $repoRoot 'src\app\06-NetProxy.ps1')
 $script:NetProxyHelper = [IO.File]::ReadAllText((Join-Path $repoRoot 'src\app\06-NetProxy.ps1'))
+# HttpClientHandler 不认 ServicePointManager 回调；只在测试注入的 helper 副本里覆盖同名函数
+$script:NetProxyHelper += @'
+
+function New-ProxyHttpClient($ProxyInfo, [int]$TimeoutMs) {
+    $handler = New-Object System.Net.Http.HttpClientHandler
+    if ($ProxyInfo -and $ProxyInfo.active -and $ProxyInfo.webProxy) {
+        $handler.Proxy = $ProxyInfo.webProxy
+        $handler.UseProxy = $true
+    } else {
+        $handler.UseProxy = $false
+    }
+    try { $handler.ServerCertificateCustomValidationCallback = [System.Func[System.Net.Http.HttpRequestMessage, System.Security.Cryptography.X509Certificates.X509Certificate2, System.Security.Cryptography.X509Certificates.X509Chain, System.Net.Security.SslPolicyErrors, bool]][B140Tls]::AcceptHttp } catch { }
+    $client = New-Object System.Net.Http.HttpClient($handler)
+    $client.Timeout = [TimeSpan]::FromMilliseconds($TimeoutMs)
+    return $client
+}
+'@
 . (Join-Path $repoRoot 'src\app\70-Updates.ps1')
 $script:AppVersion = '2.1.8'
 $script:Cfg = @{}
@@ -135,21 +176,26 @@ $script:Root = $work
 $script:UpdateAllowedHosts = @('127.0.0.1')
 function Test-UpdateHost { param([string]$Url) try { return (([Uri]$Url).Host -eq '127.0.0.1') } catch { return $false } }
 
-$setupUrl = 'http://127.0.0.1:' + [int]$state.port + '/setup.exe'
-$wrapperUrl = 'http://127.0.0.1:' + [int]$state.port + '/wrapper.zip'
+$setupUrl = 'https://127.0.0.1:' + [int]$state.port + '/setup.exe'
+$wrapperUrl = 'https://127.0.0.1:' + [int]$state.port + '/wrapper.zip'
+$setupAsset = @{ Kind = 'setup'; Name = $setupName; Urls = @($setupUrl); Size = [long]$exe.Length; Sha256 = $setupSha; InnerName = ''; InnerSize = 0; InnerSha256 = '' }
 $fb = New-UpdateAssetInfo @{
     Kind = 'wrapper'; Name = $wrapperName; Size = $wrapperLen; Sha256 = $wrapperSha
     Urls = @($wrapperUrl); InnerName = $setupName; InnerSize = $exe.Length; InnerSha256 = $setupSha
 } 'wrapper'
 
-Start-UpdateDownload -Name $setupName -Urls @($setupUrl) -Sha256 $setupSha -Size ([long]$exe.Length) -Kind 'setup' -Fallback $fb
-$deadline = (Get-Date).AddSeconds(25)
+Start-UpdateDownload -Assets @($setupAsset, $fb)
+$deadline = (Get-Date).AddSeconds(30)
 while ((Get-Date) -lt $deadline) {
     try { Invoke-UpdateTick } catch { }
     if ($script:UpdateState -in @('ready', 'error') -and -not $script:UpdateCtx) { break }
     Start-Sleep -Milliseconds 40
 }
-Assert ($script:UpdateState -eq 'ready') "回退后进入 ready（state=$($script:UpdateState)）" "回退没有完成：state=$($script:UpdateState)"
+if ($script:UpdateState -ne 'ready') {
+    foreach ($m in @($script:Msgs)) { Write-Host ("    [msg] " + (($m | ConvertTo-Json -Compress))) -ForegroundColor DarkGray }
+    foreach ($ln in @($script:Logs)) { Write-Host ("    [log] " + $ln) -ForegroundColor DarkGray }
+}
+Assert ($script:UpdateState -eq 'ready') "同池竞速选中 wrapper 后进入 ready（state=$($script:UpdateState)）" "回退没有完成：state=$($script:UpdateState)"
 $ready = @($script:Msgs | Where-Object { $_.type -eq 'update' -and $_.state -eq 'ready' })[0]
 if ($ready) {
     Assert ($ready.assetKind -eq 'wrapper') 'ready 消息标记为 wrapper' 'ready 消息没有标记 wrapper'
@@ -162,7 +208,7 @@ if ($ready) {
 } else {
     Bad '没有收到 ready 消息'
 }
-Assert (@($script:Logs | Where-Object { $_ -match 'setup 资产全源失败' }).Count -ge 1) '日志记录了回退原因' '日志缺回退记录'
+Assert (@($script:Logs | Where-Object { $_ -match '更新包已下载并通过本地校验' }).Count -ge 1) '日志记录了 wrapper 下载成功' '日志缺下载成功记录'
 
 # ---------- 4. 静态接线守卫 ----------
 $entry = [IO.File]::ReadAllText((Join-Path $repoRoot 'src\PerfCapture.ps1'))

@@ -262,7 +262,7 @@ Assert (-not (Test-Path (Join-Path $work 'cancel.exe.part'))) '取消后 .part �
 
 # ---------- 9. 宿主侧接线：进度读 .part、看门狗 45s、取消删 .part ----------
 $hostSrc = [IO.File]::ReadAllText((Join-Path $root 'src\app\70-Updates.ps1'))
-Assert ($hostSrc -match 'Test-Path -LiteralPath \$ctx\.Part') '宿主进度读的是 .part' '宿主还在读最终文件（下载期间永远是 0）'
+Assert ($hostSrc -match 'Test-Path -LiteralPath \$a\.Part') '宿主进度读的是 .part' '宿主还在读最终文件（下载期间永远是 0）'
 Assert ($hostSrc -match 'TotalSeconds -gt 60') '停滞看门狗为 60 秒' '看门狗阈值没改'
 Assert ($hostSrc -match "AddParameter\('StallSec', 12\)") '换源停滞阈值 12 秒（60s 的旧值已消失）' '停滞阈值不是 12 秒'
 Assert ($hostSrc -match "AddParameter\('ProbeMs', 6000\)") '探测预算 6 秒' '探测预算不对'

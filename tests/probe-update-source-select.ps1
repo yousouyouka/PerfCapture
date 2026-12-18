@@ -434,6 +434,39 @@ try {
     Assert ($r10.ok -eq $true -and [string]$r10.sha256 -eq $payloadSha) "T10 Content-Range 不符后仍能完成（err=$($r10.err)）" "T10 失败：$($r10.err)"
     Assert ($log10 -match 'bad Content-Range') 'T10 日志记录了 Content-Range 不符' "T10 日志缺 Content-Range 校验：$log10"
     Assert ([int]$goodTail.PartialHits -eq 0 -and [int]$goodTail.DownloadHits -ge 1) "T10 失败源被删后从零重下（goodPartial=$($goodTail.PartialHits) goodFull=$($goodTail.DownloadHits)）" "T10 没有从零重下：goodPartial=$($goodTail.PartialHits) goodFull=$($goodTail.DownloadHits)"
+
+    # ---------- T11：资产级同探（B3）setup 阻断 + wrapper 健康 → 直接选 wrapper，且不创建 setup 的 .part ----------
+    $deadSetup = New-Src @{ NotFound = $true }
+    $healthyWrap = New-Src @{ HeaderDelayMs = 40 }
+    $dir11 = Join-Path $work 'multi'
+    New-Item -ItemType Directory -Path $dir11 -Force | Out-Null
+    $setupName11 = 'PerfCapture-Setup-2.2.43.exe'
+    $wrapName11 = 'PerfCapture-Update-2.2.43.zip'
+    $assets11 = @(
+        @{ Kind = 'setup'; Name = $setupName11; Urls = @((Get-SrcUrl $deadSetup)); Size = [long]$payload.Length; Sha256 = $payloadSha; InnerName = ''; InnerSize = 0; InnerSha256 = '' },
+        @{ Kind = 'wrapper'; Name = $wrapName11; Urls = @((Get-SrcUrl $healthyWrap)); Size = [long]$payload.Length; Sha256 = $payloadSha; InnerName = ''; InnerSize = 0; InnerSha256 = '' }
+    )
+    $a11 = @{ Assets = $assets11; OutDir = $dir11; MaxBytes = 62914560; AllowedHosts = $hosts; ProbeMs = 2500; StallSec = 20
+        SampleBytes = 131072; SampleMs = 2000; MinBps = 65536; SampleTopN = 3; SwitchWindowSec = 6; NetProxyHelper = $proxyHelper }
+    $r11 = (& $runner @a11)[0]
+    if (-not $r11.ok) { foreach ($ln in @($r11.log)) { Write-Host ("    [log11] " + $ln) -ForegroundColor DarkGray } }
+    Assert ($r11.ok -eq $true -and [string]$r11.sha256 -eq $payloadSha) "T11 setup 阻断时 wrapper 完成下载（err=$($r11.err)）" "T11 下载失败：$($r11.err)"
+    Assert ([string]$r11.assetKind -eq 'wrapper' -and [string]$r11.name -eq $wrapName11) "T11 选中 wrapper 资产（kind=$($r11.assetKind) name=$($r11.name)）" "T11 选错资产：kind=$($r11.assetKind) name=$($r11.name)"
+    Assert ([int]$deadSetup.DownloadHits -eq 0 -and [int]$healthyWrap.DownloadHits -ge 1) "T11 不下载已阻断的 setup（setupDl=$($deadSetup.DownloadHits) wrapDl=$($healthyWrap.DownloadHits)）" "T11 仍去下了 setup：setupDl=$($deadSetup.DownloadHits) wrapDl=$($healthyWrap.DownloadHits)"
+    $left11 = @(Get-ChildItem -LiteralPath $dir11 -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    Assert (-not ($left11 -match [regex]::Escape($setupName11)) -and -not ($left11 -match '\.part(\.|$)')) "T11 未选资产不产生文件、无 .part 残留（$($left11 -join ',')）" "T11 有残留：$($left11 -join ',')"
+    $log11 = @($r11.log) -join ' | '
+    Assert ($log11 -match 'assets setup:' -and $log11 -match 'wrapper:') 'T11 日志登记了两个资产' "T11 日志缺资产登记：$log11"
+
+    # ---------- T12：单资产（只传 setup）兼容 ----------
+    $onlySetup = New-Src @{ HeaderDelayMs = 0 }
+    $dir12 = Join-Path $work 'single'
+    New-Item -ItemType Directory -Path $dir12 -Force | Out-Null
+    $a12 = @{ Assets = @(@{ Kind = 'setup'; Name = 'PerfCapture-Setup-single.exe'; Urls = @((Get-SrcUrl $onlySetup)); Size = [long]$payload.Length; Sha256 = $payloadSha; InnerName = ''; InnerSize = 0; InnerSha256 = '' })
+        OutDir = $dir12; MaxBytes = 62914560; AllowedHosts = $hosts; ProbeMs = 2500; StallSec = 20
+        SampleBytes = 0; SampleMs = 2000; MinBps = 65536; SampleTopN = 3; SwitchWindowSec = 6; NetProxyHelper = $proxyHelper }
+    $r12 = (& $runner @a12)[0]
+    Assert ($r12.ok -eq $true -and [string]$r12.assetKind -eq 'setup' -and [string]$r12.sha256 -eq $payloadSha) "T12 单资产 Assets 模式正常（kind=$($r12.assetKind) err=$($r12.err)）" "T12 单资产失败：$($r12.err)"
 } finally {
     foreach ($s in $mocks) { try { $s.Close() } catch { } }
 }

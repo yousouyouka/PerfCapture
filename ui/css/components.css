@@ -51,6 +51,7 @@
 .webhook-note { font-size: 0.66rem; color: var(--faint); }
 .webhook-note.is-ok { color: var(--accent); }
 .webhook-note.is-bad { color: var(--warn, var(--muted)); }
+.webhook-subnote { display: block; font-size: 0.62rem; color: var(--faint); line-height: 1.5; margin-top: 0.15rem; }
 
 /* 复选框：自绘，不用系统方块 */
 .check {

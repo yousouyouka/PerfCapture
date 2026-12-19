@@ -251,3 +251,183 @@ function Get-SysEventFindings($SysEvents) {
         if ($_.level -eq 'error') { 0 } elseif ($_.level -eq 'warn') { 1 } else { 2 }
     })
 }
+
+# ---------- P3 界面层（2.3.0）：独立扫描入口 ----------
+# 扫描是同步只读查询（System / Application 各一次 Get-WinEvent，实测毫秒级）；
+# 不占用全局 busy（那会禁用采集页控件），忙态由前端按钮本地管理。
+# 未开启时必须回 reason='disabled'，不许用空数组冒充「没问题」。
+function Resolve-SysLogScanWindow([string]$Range, [datetime]$Now = (Get-Date)) {
+    switch (([string]$Range).ToLowerInvariant()) {
+        '1h' { return @{ range = '1h'; from = $Now.AddHours(-1); to = $Now } }
+        '7d' { return @{ range = '7d'; from = $Now.AddDays(-7); to = $Now } }
+        default { return @{ range = '24h'; from = $Now.AddHours(-24); to = $Now } }
+    }
+}
+
+function Send-SysLogScanResult($Result) {
+    if (-not (Get-Command Send-ToUi -ErrorAction SilentlyContinue)) { return }
+    Send-ToUi @{
+        type = 'sysEvents'; ok = [bool]$Result.ok; reason = [string]$Result.reason
+        scannedFrom = [string]$Result.scannedFrom; scannedTo = [string]$Result.scannedTo
+        items = @($Result.items); truncated = [bool]$Result.truncated; source = [string]$Result.source
+        range = [string]$Result.range; lastScanAt = [string]$Result.lastScanAt; busy = $false
+    }
+}
+
+function Start-SysLogScan($Msg) {
+    $rng = ([string]$Msg.range).ToLowerInvariant()
+    if ($rng -notin @('1h', '24h', '7d')) { $rng = '24h' }
+    $cfg = $script:Cfg.sysLogScan
+    if ($null -eq $cfg -or $cfg.enabled -ne $true) {
+        $at = if ($cfg) { [string]$cfg.lastScanAt } else { '' }
+        Send-SysLogScanResult ([ordered]@{
+            ok = $false; reason = 'disabled'; scannedFrom = ''; scannedTo = ''
+            items = @(); truncated = $false; source = 'winevent'; range = $rng; lastScanAt = $at
+        })
+        return
+    }
+    $win = Resolve-SysLogScanWindow $rng
+    $result = $null
+    try {
+        $result = Get-SysEvents -From $win.from -To $win.to
+    } catch {
+        Write-AppLog ('系统日志扫描失败: ' + $_.Exception.Message) 'WARN'
+        $result = [ordered]@{
+            ok = $false; reason = 'queryFailed'
+            scannedFrom = $win.from.ToString('yyyy-MM-dd HH:mm:ss'); scannedTo = $win.to.ToString('yyyy-MM-dd HH:mm:ss')
+            items = @(); truncated = $false; source = 'winevent'
+        }
+    }
+    $at = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+    $result.range = $rng
+    $result.lastScanAt = $at
+    try {
+        $cfg.lastScanAt = $at
+        if (Get-Command Save-Config -ErrorAction SilentlyContinue) { Save-Config }
+    } catch { }
+    if ($result.ok) {
+        Write-AppLog ('系统日志扫描完成: range=' + $rng + ' items=' + @($result.items).Count + ' truncated=' + [bool]$result.truncated)
+    } else {
+        Write-AppLog ('系统日志扫描未完成: range=' + $rng + ' reason=' + [string]$result.reason) 'WARN'
+    }
+    Send-SysLogScanResult $result
+}
+
+# ---------- P4 联动层（2.3.1）：采集结束后的系统错误提醒 ----------
+# 口径：只提取错误级别事件的「次数 / 类别 / 时间窗口」，不取标题、解释、evidence、provider、进程名或 XML。
+# 通知失败只记日志，绝不影响采集结果，也不弹错误框。
+
+function Get-SysLogErrorSummary($SysEvents) {
+    if ($null -eq $SysEvents -or $SysEvents.ok -ne $true) { return $null }
+    $errs = @($SysEvents.items | Where-Object { $_ -and ([string]$_.level) -eq 'error' })
+    if ($errs.Count -eq 0) { return $null }
+    $count = 0
+    $cats = New-Object System.Collections.ArrayList
+    foreach ($e in $errs) {
+        $c = 0
+        try { $c = [int]$e.count } catch { $c = 0 }
+        if ($c -le 0) { $c = 1 }
+        $count += $c
+        $cat = [string]$e.category
+        if ($cat -and ($cats -notcontains $cat)) { [void]$cats.Add($cat) }
+    }
+    return @{
+        count      = $count
+        categories = @($cats)
+        window     = @{ from = [string]$SysEvents.scannedFrom; to = [string]$SysEvents.scannedTo }
+    }
+}
+
+# webhook 文本摘要：只有次数 / 类别 / 窗口，没有事件原文
+function Get-SysLogWebhookSummaryText($Summary) {
+    if ($null -eq $Summary) { return '' }
+    $cats = @($Summary.categories)
+    $catText = if ($cats.Count) { $cats -join ', ' } else { '-' }
+    $from = ''; $to = ''
+    if ($Summary.window) { $from = [string]$Summary.window.from; $to = [string]$Summary.window.to }
+    $win = if ($from -or $to) { ' · 窗口 ' + $from + ' ~ ' + $to } else { '' }
+    return ('系统错误 ' + [int]$Summary.count + ' 条 · 类别: ' + $catText + $win)
+}
+
+# 诊断包摘要文件：只写类别、时间与次数，不写原文
+function Get-SysLogBundleSummaryText($SysEvents) {
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.AppendLine('PerfCapture 系统日志摘要 / sys-events-summary')
+    [void]$sb.AppendLine('说明: 只包含类别、时间与次数，不含事件原文、XML、进程名或原始字段')
+    if ($null -eq $SysEvents) {
+        [void]$sb.AppendLine('N/A —— 尚无采集报告，未执行系统日志检查')
+        return $sb.ToString()
+    }
+    $from = [string]$SysEvents.scannedFrom; $to = [string]$SysEvents.scannedTo
+    [void]$sb.AppendLine('扫描区间: ' + $(if ($from) { $from } else { '—' }) + ' ~ ' + $(if ($to) { $to } else { '—' }))
+    if ($SysEvents.ok -ne $true) {
+        [void]$sb.AppendLine('N/A —— 原因: ' + [string]$SysEvents.reason)
+        return $sb.ToString()
+    }
+    $items = @($SysEvents.items)
+    if ($items.Count -eq 0) {
+        [void]$sb.AppendLine('未记录到相关事件')
+        return $sb.ToString()
+    }
+    foreach ($it in $items) {
+        if ($null -eq $it) { continue }
+        $c = 0; try { $c = [int]$it.count } catch { $c = 0 }; if ($c -le 0) { $c = 1 }
+        [void]$sb.AppendLine([string]$it.at + ' | ' + [string]$it.category + ' | ' + $c)
+    }
+    if ($SysEvents.truncated -eq $true) { [void]$sb.AppendLine('注意: 日志较多，仅包含最近的记录') }
+    return $sb.ToString()
+}
+
+# 托盘气泡：复用现有托盘图标（没有就先建）；无头环境返回 false，不抛异常
+function Show-PerfSysLogTrayAlert([string]$Text) {
+    try {
+        if (Get-Command Initialize-NetTray -ErrorAction SilentlyContinue) { Initialize-NetTray }
+        if ($script:NetTray) {
+            $script:NetTray.BalloonTipTitle = 'PerfCapture · 系统错误提醒'
+            $script:NetTray.BalloonTipText = [string]$Text
+            $script:NetTray.ShowBalloonTip(10000)
+            return $true
+        }
+    } catch {
+        Write-AppLog ('系统错误托盘提示失败: ' + $_.Exception.Message) 'WARN'
+    }
+    return $false
+}
+
+# 采集完成入口：托盘提醒 + webhook 摘要；默认全关；同一份采集只处理一次（lastRun 落盘）
+function Invoke-SysLogCaptureAlerts($Data, [string]$RunKey) {
+    try {
+        $se = $null
+        if ($null -ne $Data) {
+            $names = if ($Data -is [System.Collections.IDictionary]) { @($Data.Keys) } else { @($Data.PSObject.Properties.Name) }
+            if ($names -contains 'sysEvents') { $se = $Data.sysEvents }
+        }
+        $sum = Get-SysLogErrorSummary $se
+        if ($null -eq $sum) { return }
+        $al = $null; try { $al = $script:Cfg.sysLogAlert } catch { }
+        $wh = $null; try { $wh = $script:Cfg.webhook } catch { }
+        $trayOn = ($null -ne $al -and $al.tray -eq $true)
+        $webhookOn = ($null -ne $wh -and $wh.enabled -eq $true -and $wh.sysEvents -eq $true)
+        # 两个联动开关都关时不写配置、不发任何通知
+        if (-not $trayOn -and -not $webhookOn) { return }
+        $key = [string]$RunKey
+        if (-not $key -and $sum.window) { $key = [string]$sum.window.to }
+        if ($key -and $al -and ([string]$al.lastRun) -eq $key) { return }
+        if ($trayOn) {
+            $okTray = Show-PerfSysLogTrayAlert ('检测到 ' + [int]$sum.count + ' 条系统错误，查看报告了解详情')
+            if (-not $okTray) { Write-AppLog '系统错误托盘提示不可用（无托盘或创建失败），已仅记日志' 'WARN' }
+        }
+        if ($webhookOn) {
+            if (Get-Command Send-PerfWebhook -ErrorAction SilentlyContinue) {
+                try { Send-PerfWebhook 'sysEvents' (Get-SysLogWebhookSummaryText $sum) }
+                catch { Write-AppLog ('系统错误 webhook 触发失败: ' + $_.Exception.Message) 'WARN' }
+            }
+        }
+        if ($al -and $key) {
+            $al.lastRun = $key
+            try { if (Get-Command Save-Config -ErrorAction SilentlyContinue) { Save-Config } } catch { }
+        }
+    } catch {
+        Write-AppLog ('系统日志联动失败: ' + $_.Exception.Message) 'WARN'
+    }
+}

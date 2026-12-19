@@ -10,6 +10,7 @@ function Bad([string]$m) { Write-Host "  ❌ $m" -ForegroundColor Red; $script:f
 function Assert([bool]$cond, [string]$ok, [string]$bad) { if ($cond) { Ok $ok } else { Bad $bad } }
 
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
 Add-Type -Path (Join-Path $root 'lib\Microsoft.Web.WebView2.Core.dll')
 Add-Type -Path (Join-Path $root 'lib\Microsoft.Web.WebView2.WinForms.dll')
 
@@ -60,17 +61,8 @@ try {
     [void]$t.GetAwaiter().GetResult()
     $idxPath = Join-Path $root 'ui\index.html'
     $null = $wv.CoreWebView2.Navigate(([Uri]$idxPath).AbsoluteUri)
-    # 固定 Pump 时长不可靠：页面变重后 2.2 s 不够，脚本执行会撞上仍在导航的 E_ACCESSDENIED。
-    # 改成轮询 readyState + 关键 DOM，最多 15 s。
-    $ready = $false
-    for ($i = 0; $i -lt 60; $i++) {
-        [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 250
-        try {
-            $q = $wv.ExecuteScriptAsync("document.readyState === 'complete' && !!document.getElementById('updatesEntries')")
-            if ($q.IsCompleted -and ([string]$q.GetAwaiter().GetResult()) -match 'true') { $ready = $true; break }
-        } catch { }
-    }
-    if (-not $ready) { throw '页面就绪超时' }
+    # 固定等待页面与脚本就绪再执行；不要导航期间提前调 ExecuteScriptAsync（会挂起不完成）
+    Pump 2200
     [void](Exec "(function(){document.querySelector('button.nav-item[data-page=""updates""]').click();return true;})()")
     Pump 500
 

@@ -34,7 +34,12 @@ function New-DefaultConfig {
         # 反向 DNS（2.2.1）：连接视图里把远程 IP 解析成主机名；默认关（隐私优先）
         netReverseDns = $false
         # webhook 通知（2.2.11）：默认关闭；只向白名单内的 HTTPS 地址发送文本摘要
-        webhook = @{ enabled = $false; url = ''; capture = $true; netAlert = $true }
+        # 2.3.1 · P4：sysEvents = 采集期间发现系统错误时推送摘要，默认关
+        webhook = @{ enabled = $false; url = ''; capture = $true; netAlert = $true; sysEvents = $false }
+        # 系统日志检查（2.3.0 · P3）：默认关闭；range 只允许 1h/24h/7d；lastScanAt 仅记录上次扫描时间
+        sysLogScan = @{ enabled = $false; range = '24h'; lastScanAt = '' }
+        # 系统日志联动（2.3.1 · P4）：托盘提醒默认关；lastRun = 上次已提醒的采集标识（同一份采集只提醒一次）
+        sysLogAlert = @{ tray = $false; lastRun = '' }
         # 浮窗：items 是 16 项逐项勾选（老配置的 metrics 四族会一次性迁移过来，见 55-Overlay.ps1）
         overlay     = @{ visible = $false; x = -1; y = -1; opacity = 0; collapsed = $false; anchor = 'tr'; px = 100; py = 0; fontSize = 'normal'; fontColor = 'white'; layout = 'linear'; items = @('fps', 'gpuutil', 'gputemp', 'gpupower', 'ram'); hotkey = @{ ctrl = $true; alt = $true; shift = $false; key = 'M' } }
         # 扩展中心：id -> 状态对象（status/reason/installedAt/updatedAt）。老配置没有就空表。
@@ -205,12 +210,16 @@ function Set-ConfigValue {
             if ($Value -isnot [pscustomobject] -and $Value -isnot [hashtable]) { return }
             $wh = $script:Cfg.webhook
             if ($null -eq $wh) {
-                $wh = @{ enabled = $false; url = ''; capture = $true; netAlert = $true }
+                $wh = @{ enabled = $false; url = ''; capture = $true; netAlert = $true; sysEvents = $false }
                 $script:Cfg.webhook = $wh
             }
             if ($null -ne $Value.enabled) { $wh.enabled = [bool]$Value.enabled }
             if ($null -ne $Value.capture) { $wh.capture = [bool]$Value.capture }
             if ($null -ne $Value.netAlert) { $wh.netAlert = [bool]$Value.netAlert }
+            if ($null -ne $Value.sysEvents) {
+                if ($Value.sysEvents -is [bool]) { $wh.sysEvents = [bool]$Value.sysEvents }
+                else { Write-AppLog ("配置 webhook.sysEvents=$($Value.sysEvents) 非布尔，已忽略") 'WARN' }
+            }
             if ($null -ne $Value.url) {
                 $u = ([string]$Value.url).Trim()
                 if ($u.Length -gt 512) { $u = $u.Substring(0, 512) }
@@ -218,6 +227,40 @@ function Set-ConfigValue {
                 if (Get-Command Test-WebhookUrl -ErrorAction SilentlyContinue) { $okUrl = Test-WebhookUrl $u }
                 if ($u -eq '' -or $okUrl) { $wh.url = $u }
                 else { Write-AppLog ('webhook 地址被拒绝（仅支持内置白名单内的 HTTPS 地址）: ' + $u) 'WARN' }
+            }
+        }
+        'sysLogScan' {
+            # 系统日志检查（2.3.0 · P3）：字段级覆盖；enabled 必须是 bool，range ∈ 1h/24h/7d，
+            # 非法值忽略并记日志（不静默写坏）；缺字段保留已有值（老配置补缺由默认值兜底）
+            if ($Value -isnot [pscustomobject] -and $Value -isnot [hashtable]) { return }
+            $sl = $script:Cfg.sysLogScan
+            if ($null -eq $sl) { $sl = @{ enabled = $false; range = '24h'; lastScanAt = '' }; $script:Cfg.sysLogScan = $sl }
+            if ($null -ne $Value.enabled) {
+                if ($Value.enabled -is [bool]) { $sl.enabled = [bool]$Value.enabled }
+                else { Write-AppLog ("配置 sysLogScan.enabled=$($Value.enabled) 非布尔，已忽略") 'WARN' }
+            }
+            if ($null -ne $Value.range) {
+                $r = ([string]$Value.range).ToLowerInvariant()
+                if ($r -in @('1h', '24h', '7d')) { $sl.range = $r }
+                else { Write-AppLog ("配置 sysLogScan.range=$($Value.range) 非法（1h/24h/7d），已忽略") 'WARN' }
+            }
+            if ($null -ne $Value.lastScanAt) {
+                $at = ([string]$Value.lastScanAt).Trim()
+                if ($at.Length -le 32) { $sl.lastScanAt = $at }
+            }
+        }
+        'sysLogAlert' {
+            # 系统日志联动（2.3.1 · P4）：tray 必须 bool（默认关）；lastRun 只记录内部采集标识
+            if ($Value -isnot [pscustomobject] -and $Value -isnot [hashtable]) { return }
+            $sa = $script:Cfg.sysLogAlert
+            if ($null -eq $sa) { $sa = @{ tray = $false; lastRun = '' }; $script:Cfg.sysLogAlert = $sa }
+            if ($null -ne $Value.tray) {
+                if ($Value.tray -is [bool]) { $sa.tray = [bool]$Value.tray }
+                else { Write-AppLog ("配置 sysLogAlert.tray=$($Value.tray) 非布尔，已忽略") 'WARN' }
+            }
+            if ($null -ne $Value.lastRun) {
+                $lr = ([string]$Value.lastRun).Trim()
+                if ($lr.Length -le 128) { $sa.lastRun = $lr }
             }
         }
         'hotkeys' {
@@ -359,7 +402,7 @@ if (Test-Path $script:CfgPath) {
         # 以前只写不读，重启后又被默认值覆盖（用户选的档位与预热时长静默丢失）。
         foreach ($k in 'theme', 'language', 'seconds', 'minimize', 'sound', 'skip',
                        'preset', 'customBase', 'warmup', 'lastPid', 'windowW', 'windowH',
-                       'netAlertDayMB', 'netAlertMonthMB', 'netAlertIfMB', 'netKeepDays', 'netBackground', 'netAppUsage', 'netRange', 'netIfFilter', 'netReverseDns', 'netTotalScope', 'webhook',
+                       'netAlertDayMB', 'netAlertMonthMB', 'netAlertIfMB', 'netKeepDays', 'netBackground', 'netAppUsage', 'netRange', 'netIfFilter', 'netReverseDns', 'netTotalScope', 'webhook', 'sysLogScan', 'sysLogAlert',
                        'closeToTray', 'autoStart') {
             if ($null -ne $j.$k) { Set-ConfigValue $k $j.$k }
         }

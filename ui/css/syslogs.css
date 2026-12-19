@@ -1,0 +1,144 @@
+/* 系统日志页（2.3.0 · P3）：只引用 tokens；板块级容器用 --card-radius，
+   按钮 / chip 8px，药丸徽标 99px；不写死主题色，不设 font-weight（字体本身 400）。 */
+
+.page[data-page="syslogs"] {
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.syslogs-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  max-width: 62rem;
+}
+
+/* 页头 */
+.syslogs-header { line-height: 1.45; }
+.syslogs-eyebrow {
+  font-size: 0.62rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.syslogs-title-line { display: flex; align-items: center; gap: 0.6rem; margin: 0.15rem 0 0.3rem; }
+.syslogs-title-line h1 { font-size: 1.05rem; margin: 0; color: var(--text-strong); }
+.syslogs-state {
+  display: inline-flex; align-items: center;
+  font-size: 0.64rem; color: var(--muted);
+  border: 1px solid var(--line); border-radius: 99px;
+  padding: 0.1rem 0.55rem;
+  font-variant-numeric: tabular-nums;
+}
+.syslogs-state:empty { display: none; }
+.syslogs-lead { font-size: 0.74rem; color: var(--muted); margin: 0; }
+
+/* 板块级大容器 */
+.syslogs-panel {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-edge);
+  padding: 0.75rem 0.9rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.syslogs-bar {
+  display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
+}
+.syslogs-toggle { margin: 0; font-size: 0.72rem; color: var(--text); }
+.syslogs-alert-row {
+  display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap;
+  padding-top: 0.5rem; border-top: 1px dashed var(--line);
+}
+.syslogs-alert-hint { font-size: 0.6rem; color: var(--faint); line-height: 1.5; }
+
+/* 分段筛选 chip（8px 圆角） */
+.syslogs-seg {
+  display: inline-flex; align-items: center; gap: 2px;
+  background: var(--tile); border: 1px solid var(--line);
+  border-radius: 8px; padding: 2px;
+  flex-wrap: wrap;
+}
+.syslogs-seg-btn {
+  border: 0; background: transparent; color: var(--muted);
+  font: inherit; font-size: 0.66rem; line-height: 1.4;
+  padding: 0.2rem 0.55rem; border-radius: 6px; cursor: pointer;
+}
+.syslogs-seg-btn:hover { color: var(--text); }
+.syslogs-seg-btn.is-on { background: var(--accent-soft); color: var(--accent); }
+.syslogs-seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.syslogs-scan { font-size: 0.7rem; padding: 0.28rem 0.75rem; border-radius: 8px; }
+.syslogs-export {
+  border: 1px solid var(--line); background: var(--tile); color: var(--muted);
+  font: inherit; font-size: 0.64rem; line-height: 1.4;
+  padding: 0.2rem 0.55rem; border-radius: 8px; cursor: pointer;
+}
+.syslogs-export:hover:not(:disabled) { color: var(--text); border-color: var(--line-strong); }
+.syslogs-export:disabled { opacity: 0.45; cursor: not-allowed; }
+.syslogs-export:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.syslogs-status { font-size: 0.62rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.syslogs-status:empty { display: none; }
+
+.syslogs-filters {
+  display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;
+}
+/* class 的 display 会盖过 UA 的 [hidden]，必须显式关掉 */
+.syslogs-filters[hidden] { display: none; }
+
+/* 结果列表 */
+.syslogs-list { display: flex; flex-direction: column; gap: 0.3rem; }
+.syslogs-row {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--tile);
+  padding: 0.32rem 0.55rem;
+}
+.syslogs-row.is-error { border-left: 3px solid var(--bad); }
+.syslogs-row.is-warn { border-left: 3px solid var(--warn); }
+.syslogs-row.is-info { border-left: 3px solid var(--line-strong); }
+.syslogs-row-head {
+  display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap;
+  cursor: pointer; list-style: none;
+  font-size: 0.68rem;
+}
+.syslogs-row-head::-webkit-details-marker { display: none; }
+.syslogs-row-time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 0.64rem; }
+.syslogs-row-title { color: var(--text-strong); font-size: 0.72rem; }
+.syslogs-row-cat { color: var(--muted); font-size: 0.62rem; }
+.syslogs-row-level {
+  font-size: 0.6rem; color: var(--muted);
+  border: 1px solid var(--line-strong); border-radius: 99px;
+  padding: 0 0.38rem;
+}
+.syslogs-row-count {
+  margin-left: auto; color: var(--accent); font-size: 0.62rem;
+  background: var(--accent-soft); border-radius: 99px; padding: 0 0.4rem;
+}
+.syslogs-row-body {
+  margin-top: 0.3rem; padding-top: 0.3rem;
+  border-top: 1px dashed var(--line);
+  display: flex; flex-direction: column; gap: 0.2rem;
+}
+.syslogs-row-line { display: flex; align-items: baseline; gap: 0.45rem; font-size: 0.66rem; }
+.syslogs-row-label { flex: 0 0 5.2rem; color: var(--faint); font-size: 0.62rem; }
+.syslogs-row-text { color: var(--text); line-height: 1.5; word-break: break-word; }
+
+/* 空状态：var(--tile) 底 + 虚线边 + 居中（问卷页样板） */
+.syslogs-empty {
+  background: var(--tile);
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
+  padding: 1.5rem 1rem;
+  text-align: center;
+}
+.syslogs-empty[hidden] { display: none; }
+.syslogs-empty-main { font-size: 0.76rem; color: var(--muted); }
+.syslogs-empty-sub { font-size: 0.66rem; color: var(--faint); margin-top: 0.25rem; }
+.syslogs-empty-sub[hidden] { display: none; }
+
+.syslogs-caliber { font-size: 0.62rem; color: var(--faint); line-height: 1.5; }

@@ -42,6 +42,9 @@ function handleMessage(msg) {
       if (whCap) whCap.checked = wh.capture !== false;
       const whNet = document.getElementById('chkWebhookNet');
       if (whNet) whNet.checked = wh.netAlert !== false;
+      /* 2.3.1 · P4：系统错误推送独立开关，默认关（老配置缺键按关处理） */
+      const whSys = document.getElementById('chkWebhookSysEvents');
+      if (whSys) whSys.checked = wh.sysEvents === true;
       const whUrl = document.getElementById('webhookUrl');
       if (whUrl) whUrl.value = (typeof wh.url === 'string') ? wh.url : '';
       /* 2.2.9：历史保留天数与按接口每日阈值（接口名 → MB） */
@@ -89,6 +92,8 @@ function handleMessage(msg) {
       if (msg.procs) setProcs(msg.procs);
       /* 扩展中心状态随 init 下发；宿主侧是唯一事实来源，前端不再只靠本地镜像 */
       if (msg.extensions && window.PerfExtensionsUI) window.PerfExtensionsUI.apply(msg.extensions, msg.fpsSource);
+      /* 2.3.0 · P3：系统日志检查配置（默认关闭） */
+      if (window.PerfSysLogs && window.PerfSysLogs.apply) window.PerfSysLogs.apply(s.sysLogScan, s.sysLogAlert);
       applyTranslations();
       break;
     }
@@ -143,6 +148,8 @@ function handleMessage(msg) {
     case 'netDiagEStats': if (window.PerfNetDiag) window.PerfNetDiag.handle(msg); break;
     /* 2.2.37 · P4：iperf3 吞吐压测结果/状态 */
     case 'netDiagIperf': if (window.PerfNetDiag) window.PerfNetDiag.handle(msg); break;
+    /* 2.3.0 · P3：系统日志独立扫描结果 */
+    case 'sysEvents': if (window.PerfSysLogs) window.PerfSysLogs.handle(msg); break;
     case 'extensions': if (window.PerfExtensionsUI) window.PerfExtensionsUI.apply(msg.extensions, msg.fpsSource); break;
     case 'extensionState': if (window.PerfExtensionsUI) window.PerfExtensionsUI.state(msg); break;
     case 'extensionError': if (window.PerfExtensionsUI) window.PerfExtensionsUI.error(msg); break;

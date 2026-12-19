@@ -155,7 +155,9 @@ function saveSettings() {
         url: ($('#webhookUrl').value || '').trim(),
         capture: !!$('#chkWebhookCapture').checked,
         netAlert: !!$('#chkWebhookNet').checked,
+        sysEvents: !!($('#chkWebhookSysEvents') && $('#chkWebhookSysEvents').checked),
       },
+      sysLogAlert: { tray: !!($('#chkSysLogTrayAlert') && $('#chkSysLogTrayAlert').checked) },
       netReverseDns: !!$('#chkNetDns').checked,
       closeToTray: !!$('#chkCloseToTray').checked,
       autoStart: !!$('#chkAutoStart').checked,
@@ -184,7 +186,7 @@ function clearWebhookNote() {
   const n = $('#webhookNote');
   if (n) { n.textContent = ''; n.className = 'webhook-note'; }
 }
-['#chkWebhook', '#chkWebhookCapture', '#chkWebhookNet'].forEach(sel => {
+['#chkWebhook', '#chkWebhookCapture', '#chkWebhookNet', '#chkWebhookSysEvents'].forEach(sel => {
   const el = $(sel);
   if (el) el.addEventListener('change', () => { clearWebhookNote(); saveSettings(); });
 });

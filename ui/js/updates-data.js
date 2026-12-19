@@ -1,6 +1,6 @@
 'use strict';
 /* 更新公告数据（照 TextAxis 的模式组织）
-   - 版本线只保留「主.次」：1.1 / 1.2 / 1.3 / 1.4 / 2.0 / 2.1。
+   - 版本线只保留「主.次」：1.1 / 1.2 / 1.3 / 1.4 / 2.0 / 2.1 / 2.2 / 2.3。
    - 每条记录：date（年月日，展示为 年.月.日）+ version（完整号，如 1.1.0）+ title + items。
    - items 是三元组 [分类, 文案, 板块]：
        分类（改动方向）：feature 新功能 · ui 界面优化 · ux 交互体验 · fix 问题修复
@@ -18,6 +18,23 @@ window.PerfUpdateCategories = [
 window.PerfUpdateAreas = ['capture', 'realtime', 'network', 'other'];
 
 window.PerfUpdates = [
+  {
+    date: '2026-12-19', version: '2.3.1',
+    title: '系统错误提醒联动（托盘 / webhook / 诊断包）',
+    items: [
+      ['feature', '采集结束发现系统错误时，可选择在托盘提醒一次（同一份采集只提醒一次），或在 webhook 推送系统错误摘要；两项均在设置中独立开关，默认关闭。', 'network'],
+      ['fix', '诊断包新增 sys-events-summary.txt：只写类别、时间与次数，不含事件原文、XML 或进程名。', 'other']
+    ]
+  },
+  {
+    date: '2026-12-19', version: '2.3.0',
+    title: '系统日志检查（独立扫描页）',
+    items: [
+      ['feature', '新增「系统日志」页：不启动采集也能手动扫描近 1 小时 / 24 小时 / 7 天的系统事件，按级别、类别、时间筛选，展开查看可能含义与建议。', 'network'],
+      ['ux', '系统日志检查默认关闭，未启用时不扫描任何内容；读不到日志时明确显示 N/A 与原因，不会用空列表冒充正常。', 'network'],
+      ['feature', '扫描结果可一键导出为 UTF-8 文本，完全在本机完成，不发网络请求。', 'other']
+    ]
+  },
   {
     date: '2026-12-18', version: '2.2.46',
     title: '文档归档与打包稳健性',
@@ -1220,6 +1237,7 @@ window.PerfUpdates = [
 
 /* 版本记录（只到「主.次」）：date 是该版本线第一条改动的日期 */
 window.PerfUpdateVersions = [
+  { version: '2.3', date: '2026-12-19' },
   { version: '2.2', date: '2026-11-23' },
   { version: '2.1', date: '2026-11-21' },
   { version: '2.0', date: '2026-11-18' },

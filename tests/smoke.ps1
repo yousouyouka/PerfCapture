@@ -24,12 +24,12 @@ $structure = @(
     'src\engine\Measure-GamePerf.ps1',
     'ui\index.html',
     'ui\css\tokens.css', 'ui\css\layout.css', 'ui\css\components.css',
-    'ui\css\terminal.css', 'ui\css\report.css', 'ui\css\popup.css', 'ui\css\updates.css', 'ui\css\survey.css', 'ui\css\extensions.css', 'ui\css\realtime.css', 'ui\css\network.css',
+    'ui\css\terminal.css', 'ui\css\report.css', 'ui\css\popup.css', 'ui\css\updates.css', 'ui\css\survey.css', 'ui\css\extensions.css', 'ui\css\realtime.css', 'ui\css\network.css', 'ui\css\syslogs.css',
     'ui\js\util.js', 'ui\js\i18n.js', 'ui\js\capture-options.js', 'ui\js\bridge.js',
     'ui\js\theme.js', 'ui\js\popup.js', 'ui\js\terminal.js', 'ui\js\ui-state.js',
     'ui\js\report.js', 'ui\js\collapse.js', 'ui\js\split.js',
     'ui\js\sidebar.js', 'ui\js\settings.js', 'ui\js\main.js',
-    'ui\js\updates-data.js', 'ui\js\updates.js', 'ui\js\survey-data.js', 'ui\js\survey.js', 'ui\js\extensions-data.js', 'ui\js\extensions.js', 'ui\js\realtime.js', 'ui\js\network.js',
+    'ui\js\updates-data.js', 'ui\js\updates.js', 'ui\js\survey-data.js', 'ui\js\survey.js', 'ui\js\extensions-data.js', 'ui\js\extensions.js', 'ui\js\realtime.js', 'ui\js\network.js', 'ui\js\syslogs.js',
     'assets\app-icon.ico', 'assets\app-icon.png',
     'lib\Microsoft.Web.WebView2.Core.dll', 'lib\Microsoft.Web.WebView2.WinForms.dll', 'lib\WebView2Loader.dll',
     'tools\presentmon.exe',
@@ -630,10 +630,10 @@ $iSurveyData = $idx.IndexOf('js/survey-data.js')
 $iSurveyJs = $idx.IndexOf('js/survey.js')
 if ($iSurveyData -lt 0 -or $iSurveyJs -lt 0) { Bad 'index.html 未加载 survey-data.js / survey.js' }
 elseif ($iSurveyData -gt $iSurveyJs) { Bad 'survey-data.js 必须在 survey.js 之前加载' }
-# 侧边栏顺序：性能采集 → 历史报告 → 实时监控 → 网络 → 更新公告 → 问卷调查 → 扩展中心 → 设置
+# 侧边栏顺序：性能采集 → 历史报告 → 实时监控 → 网络 → 系统日志 → 更新公告 → 问卷调查 → 扩展中心 → 设置
 $navOrder = [regex]::Matches($navBlock, 'data-page="([a-z]+)"') | ForEach-Object { $_.Groups[1].Value }
-if (($navOrder -join ',') -ne 'capture,reports,realtime,network,updates,survey,extensions,settings') { Bad "侧边栏顺序不对：$($navOrder -join ' → ')" }
-else { Ok "侧边栏顺序：历史报告紧跟采集，扩展中心在问卷调查与设置之间" }
+if (($navOrder -join ',') -ne 'capture,reports,realtime,network,syslogs,updates,survey,extensions,settings') { Bad "侧边栏顺序不对：$($navOrder -join ' → ')" }
+else { Ok "侧边栏顺序：系统日志紧跟网络，历史报告紧跟采集，扩展中心在问卷调查与设置之间" }
 # 无问卷必须显示「暂无问卷」：数据初始为空数组，渲染层给空状态
 if ($surveyData -notmatch 'window\.PerfSurveys = \[\]') { Bad 'survey-data.js 初始应为空数组（无问卷时显示暂无问卷）' }
 foreach ($need in 'surveyList', 'surveyCount', '__refreshSurvey', 'survey-card', 'survey-empty', 'survey-status', 'survey-actions') {
@@ -1202,6 +1202,90 @@ foreach ($ik in 'netdiag.iperfTitle', 'netdiag.iperfRun', 'netdiag.iperfNote', '
 }
 if ($ndSrc -notmatch 'ConvertFrom-NetDiagIperfJson|netDiagIperf') { Bad 'netdiag.js 未接压测消息' }
 if ($ndSrc -notmatch 'WIZARD') { Bad 'netdiag.js 未实现诊断向导' }
+
+# ---------- 5n-1f. 系统日志界面层（2.3.0 · P3）契约 ----------
+foreach ($slf in 'ui\js\syslogs.js', 'ui\css\syslogs.css', 'tests\probe-syslogs-ui.js', 'tests\probe-syslogs-host.ps1', 'tests\probe-syslogs-webview2.ps1') {
+    if (-not (Test-Path (Join-Path $root $slf))) { Bad "缺少系统日志界面层文件 $slf" }
+}
+$idxSl = Get-Content (Join-Path $root 'ui\index.html') -Raw -Encoding UTF8
+if ($idxSl -notmatch 'data-page="syslogs"' -or $idxSl -notmatch 'data-i18n="nav\.syslogs"') { Bad 'index.html 缺系统日志导航/页面' }
+if ($idxSl -notmatch 'id="chkSysLogScan"' -or $idxSl -match 'id="chkSysLogScan"[^>]*checked') { Bad 'chkSysLogScan 必须存在且默认未勾选' }
+foreach ($sid in 'sysLogRange', 'sysLogScanBtn', 'sysLogExportBtn', 'sysLogStatus', 'sysLogFilters', 'sysLogList', 'sysLogEmpty') {
+    if ($idxSl -notmatch ('id="' + $sid + '"')) { Bad "index.html 缺系统日志节点 #$sid" }
+}
+foreach ($srng in 'data-range="1h"', 'data-range="24h"', 'data-range="7d"') {
+    if ($idxSl -notmatch [regex]::Escape($srng)) { Bad "index.html 缺时间范围按钮 $srng" }
+}
+$iNavNetSl = $idxSl.IndexOf('data-page="network"')
+$iNavSl = $idxSl.IndexOf('data-page="syslogs"')
+if ($iNavNetSl -lt 0 -or $iNavSl -lt 0 -or $iNavSl -lt $iNavNetSl) { Bad '系统日志导航应在网络之后' }
+if ($idxSl -notmatch 'css/syslogs\.css\?v=' -or $idxSl -notmatch 'js/syslogs\.js\?v=') { Bad 'index.html 未登记 syslogs.css/js' }
+$iSlJs = $idxSl.IndexOf('js/syslogs.js'); $iMainSl = $idxSl.IndexOf('js/main.js')
+if ($iSlJs -lt 0 -or $iMainSl -lt 0 -or $iSlJs -gt $iMainSl) { Bad 'syslogs.js 必须在 main.js 之前加载' }
+$bridgeSl = Get-Content (Join-Path $root 'ui\js\bridge.js') -Raw -Encoding UTF8
+if ($bridgeSl -notmatch "case 'sysEvents'") { Bad 'bridge.js 缺 sysEvents 分发（扫描结果会被丢弃）' }
+if ($bridgeSl -notmatch 'PerfSysLogs\.apply') { Bad 'bridge.js init 未回填 sysLogScan 配置' }
+$setSl = Get-Content (Join-Path $root 'src\app\20-Settings.ps1') -Raw -Encoding UTF8
+if ($setSl -notmatch 'sysLogScan\s*=\s*@\{ enabled = \$false; range = ''24h''; lastScanAt = '''' \}') { Bad '20-Settings 缺 sysLogScan 默认值（默认关闭）' }
+if ($setSl -notmatch "'sysLogScan'") { Bad '20-Settings 缺 sysLogScan 白名单/载入' }
+if ($setSl -notmatch "'webhook', 'sysLogScan'") { Bad '20-Settings 载入循环缺 sysLogScan（重启丢配置）' }
+$capSl = Get-Content (Join-Path $root 'src\app\60-Capture.ps1') -Raw -Encoding UTF8
+if ($capSl -notmatch "'scanSysLogs'") { Bad 'KnownCommands 缺 scanSysLogs（命令会被拒绝）' }
+if ($capSl -notmatch 'Start-SysLogScan') { Bad '60-Capture 缺 scanSysLogs 分发分支' }
+if ($capSl -notmatch "'webhook', 'sysLogScan', 'sysLogAlert', 'hotkeys'") { Bad '60-Capture saveSettings 白名单缺 sysLogScan/sysLogAlert' }
+$sysEvSl = Get-Content (Join-Path $root 'src\app\sys-events.ps1') -Raw -Encoding UTF8
+foreach ($sn in 'function Start-SysLogScan', 'Resolve-SysLogScanWindow', "reason = 'disabled'", "type = 'sysEvents'", 'Send-ToUi') {
+    if ($sysEvSl -notmatch [regex]::Escape($sn)) { Bad "sys-events.ps1 缺 P3 标记 $sn" }
+}
+$slJs = Get-Content (Join-Path $root 'ui\js\syslogs.js') -Raw -Encoding UTF8
+foreach ($sn in 'PerfSysLogs', 'scanSysLogs', 'sysEvents', 'sysLogScan', 'doExport', 'syslogs.reason.logUnavailable', 'syslogs.noneFilter') {
+    if ($slJs -notmatch [regex]::Escape($sn)) { Bad "syslogs.js 缺 $sn" }
+}
+if ($slJs -match 'setInterval\s*\(|XMLHttpRequest|fetch\s*\(') { Bad 'syslogs.js 不得自建定时器或发网络请求' }
+$slCss = Get-Content (Join-Path $root 'ui\css\syslogs.css') -Raw -Encoding UTF8
+if ($slCss -notmatch 'var\(--card-radius\)') { Bad 'syslogs.css 板块容器未引用 --card-radius' }
+if ($slCss -notmatch '\.syslogs-filters\[hidden\]\s*\{\s*display:\s*none') { Bad 'syslogs.css 缺 .syslogs-filters[hidden] 规则（筛选条会常显）' }
+if ($slCss -match '#[0-9a-fA-F]{3,6}\b|rgba?\(') { Bad 'syslogs.css 出现硬编码颜色（应只用 tokens 变量）' }
+foreach ($ssk in 'nav.syslogs', 'syslogs.title', 'syslogs.lead', 'syslogs.enable', 'syslogs.offMain', 'syslogs.offSub', 'syslogs.scan', 'syslogs.export', 'syslogs.range.1h', 'syslogs.range.24h', 'syslogs.range.7d', 'syslogs.level.error', 'syslogs.cat.disk', 'syslogs.time.1h', 'syslogs.none', 'syslogs.noneFilter', 'syslogs.reason.logUnavailable', 'syslogs.reason.disabled', 'syslogs.caliber', 'syslogs.what', 'syslogs.how', 'sysEvent.hardware.how', 'sysEvent.diskError.how') {
+    $sn2 = ([regex]::Matches($i18nText, [regex]::Escape("'" + $ssk + "':"))).Count
+    if ($sn2 -ne 3) { Bad "i18n 缺 $ssk（三语各 1 条，需 3，实际 $sn2）" }
+}
+if ($i18nText -notmatch 'PerfSysLogs') { Bad 'i18n.js 语言切换未重画系统日志页' }
+
+# ---------- 5n-1g. 系统日志联动层（2.3.1 · P4）契约 ----------
+if (-not (Test-Path (Join-Path $root 'tests\probe-syslog-p4.ps1'))) { Bad '缺少 tests\probe-syslog-p4.ps1' }
+if ($setSl -notmatch [regex]::Escape("webhook = @{ enabled = `$false; url = ''; capture = `$true; netAlert = `$true; sysEvents = `$false }")) { Bad '20-Settings webhook 默认缺 sysEvents=false' }
+if ($setSl -notmatch 'sysLogAlert\s*=\s*@\{ tray = \$false; lastRun = '''' \}') { Bad '20-Settings 缺 sysLogAlert 默认值（tray=false）' }
+if ($setSl -notmatch "'webhook', 'sysLogScan', 'sysLogAlert'") { Bad '20-Settings 载入循环缺 sysLogAlert（重启丢开关）' }
+if ($capSl -notmatch 'Invoke-SysLogCaptureAlerts') { Bad '60-Capture 采集完成未调用系统日志联动' }
+if ($capSl -notmatch "sys-events-summary\.txt") { Bad '60-Capture 诊断包未写 sys-events-summary.txt' }
+if ($capSl -notmatch 'Get-SysLogBundleSummaryText') { Bad '60-Capture 诊断包摘要未走纯函数' }
+$whSl = Get-Content (Join-Path $root 'src\app\58-Webhook.ps1') -Raw -Encoding UTF8
+if ($whSl -notmatch "\`$Event -eq 'sysEvents'") { Bad '58-Webhook 缺 sysEvents 独立开关门控（默认关）' }
+foreach ($fn in 'Get-SysLogErrorSummary', 'Get-SysLogWebhookSummaryText', 'Get-SysLogBundleSummaryText', 'Show-PerfSysLogTrayAlert', 'Invoke-SysLogCaptureAlerts') {
+    if ($sysEvSl -notmatch ('function\s+' + $fn)) { Bad "sys-events.ps1 缺 $fn" }
+}
+$p4Start = $sysEvSl.IndexOf('P4 联动层')
+$p4Block = if ($p4Start -ge 0) { $sysEvSl.Substring($p4Start) } else { '' }
+if ($p4Block -match '\.(evidence|provider|explain|title|processName)\b' -or $p4Block -match 'Get-WinEvent|Get-Process') {
+    Bad 'P4 联动摘要读取了原文/标题/解释/进程名或直接查事件（应只用 summary/count/categories/window）'
+}
+if ($idxSl -notmatch 'id="chkWebhookSysEvents"' -or $idxSl -match 'id="chkWebhookSysEvents"[^>]*checked') { Bad '设置页 chkWebhookSysEvents 必须存在且默认未勾选' }
+if ($idxSl -notmatch 'webhook-subnote') { Bad '设置页缺 webhook 系统事件说明文案' }
+if ($idxSl -notmatch 'id="chkSysLogTrayAlert"' -or $idxSl -match 'id="chkSysLogTrayAlert"[^>]*checked') { Bad '系统日志页 chkSysLogTrayAlert 必须存在且默认未勾选' }
+if ($idxSl -notmatch 'syslogs-alert-hint') { Bad '系统日志页缺托盘提醒说明文案' }
+foreach ($pk in 'settings.webhookSysEvents', 'settings.webhookSysEventsHint', 'syslogs.trayAlert', 'syslogs.trayHint') {
+    $pn = ([regex]::Matches($i18nText, [regex]::Escape("'" + $pk + "':"))).Count
+    if ($pn -ne 3) { Bad "i18n 缺 $pk（三语各 1 条，需 3，实际 $pn）" }
+}
+$brSl = Get-Content (Join-Path $root 'ui\js\bridge.js') -Raw -Encoding UTF8
+if ($brSl -notmatch 'wh\.sysEvents === true') { Bad 'bridge.js init 未回填 webhook.sysEvents（默认关）' }
+if ($brSl -notmatch 'PerfSysLogs\.apply\(s\.sysLogScan, s\.sysLogAlert\)') { Bad 'bridge.js init 未回填 sysLogAlert' }
+$mainSl = Get-Content (Join-Path $root 'ui\js\main.js') -Raw -Encoding UTF8
+if ($mainSl -notmatch 'sysEvents:\s*!!\(') { Bad 'main.js saveSettings webhook 缺 sysEvents' }
+if ($mainSl -notmatch "sysLogAlert:\s*\{\s*tray:") { Bad 'main.js saveSettings 缺 sysLogAlert.tray' }
+if ($mainSl -notmatch '#chkWebhookSysEvents') { Bad 'main.js 未绑定 chkWebhookSysEvents 变更保存' }
+if ($slJs -notmatch 'chkSysLogTrayAlert' -or $slJs -notmatch 'persistAlert') { Bad 'syslogs.js 未接托盘提醒开关持久化' }
 
 # ---------- 5n-2. 平台覆盖与数据源规则（v2.1.10） ----------
 # 规则先行：没有规则文档就不允许有对应实现（防止「先写功能、后补口径」）

@@ -185,6 +185,16 @@ Opacity/TransparencyKey 留下的 LWA 标志未清，`UpdateLayeredWindow` 返�
 - 检查更新的发布链路：`build\pack.ps1` 生成 `updates\*.json` 与签名 → `build\push-updates.ps1`
   把安装包与清单推到 **`updates` 分支**（jsDelivr / raw 都从这条分支取）→ 需要 Release 时再 `gh release create`。
   `push-updates.ps1` **不带 `-Yes` 只打印计划**，分支上只留最近 2 个版本的资产。
+- **更新下载链路已按《内部资料\下载链路优化规划书.md》优化（B1/B2/B3/B5 = 2.2.41–2.2.44，B6 = 2.2.45，提交 `7209b9f`；B4 分段并发按条件未做）**：
+  worker 两级实测选源（并发首字节 → 前 3 名各取样 ≤128 KB / 2 s，按预计总耗时排序）、
+  代理/直连按 URL 并行竞速、6 s 窗口 <64 KB/s 慢源中途切换、206 续写校验 `Content-Range`、
+  `setup` 与 `wrapper` 资产同池；探测零落盘，`.part.meta` 续传身份与 24 h 残留清理，看门狗 60 s。
+  失败态 UI 展示每源 host / 路由 / 状态 / 首字节耗时 / 取样速率，并提供复制诊断信息与下载链接。
+  `SampleBytes=0` 可关闭取样回退首字节排序，`SwitchWindowSec` 放大可关闭中途切换（回滚开关）。
+- **Gitee 镜像（B6，默认关闭）**：`gitee.json` 的 `enabled=false`、`repoSlug=""`；开启后才在 `pack.ps1` /
+  `70-Updates.ps1` 追加镜像附件与清单源（`gitee.com` 已在白名单，不新增域名）。
+  `build\push-gitee.ps1` 默认预览、`-Apply` 才上传并逐字节校验，令牌只从环境变量 `GITEE_TOKEN` 读。
+  未上传 Gitee；发布镜像需用户单独同意。
 - `updates` 分支里的清单要 `.gitattributes: * -text`（关闭换行转换）：签名按**字节**算，
   LF→CRLF 会让验签失败；脚本提交前会自证分支 blob 字节与本地一致。
 - **jsDelivr 不发 `.exe`**（实测 403 Forbidden，`.zip` 与 `.json` 正常 200）：清单里 `.exe` 的

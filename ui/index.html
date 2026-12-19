@@ -8,16 +8,17 @@
 <link rel="stylesheet" href="css/layout.css">
 <link rel="stylesheet" href="css/components.css">
 <link rel="stylesheet" href="css/terminal.css">
-<link rel="stylesheet" href="css/report.css?v=2.2.46">
+<link rel="stylesheet" href="css/report.css?v=2.3.1">
 <link rel="stylesheet" href="css/popup.css">
 <link rel="stylesheet" href="css/updates.css">
 <link rel="stylesheet" href="css/survey.css">
 <!-- 2.1.8：扩展中心相关资源带版本查询，绕开 WebView2 持久 UDF 的旧缓存；后续改这些文件需同步递增查询串。 -->
-<link rel="stylesheet" href="css/extensions.css?v=2.2.46">
-<link rel="stylesheet" href="css/reports.css?v=2.2.46">
+<link rel="stylesheet" href="css/extensions.css?v=2.3.1">
+<link rel="stylesheet" href="css/reports.css?v=2.3.1">
 <link rel="stylesheet" href="css/realtime.css">
-<link rel="stylesheet" href="css/network.css?v=2.2.46">
-<link rel="stylesheet" href="css/netdiag.css?v=2.2.46">
+<link rel="stylesheet" href="css/network.css?v=2.3.1">
+<link rel="stylesheet" href="css/netdiag.css?v=2.3.1">
+<link rel="stylesheet" href="css/syslogs.css?v=2.3.1">
 </head>
 <body>
 <div class="app" id="app">
@@ -61,6 +62,14 @@
           </svg>
           <span class="nav-label" data-i18n="nav.network">网络</span>
         </button>
+        <!-- 2.3.0 · P3：系统日志（独立扫描，不依赖采集） -->
+        <button class="nav-item" type="button" data-page="syslogs">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 4h9l3 3v13H6z"/>
+            <path d="M9 9h6M9 12.5h6M9 16h4"/>
+          </svg>
+          <span class="nav-label" data-i18n="nav.syslogs">系统日志</span>
+        </button>
       </div>
 
       <!-- 底部：更新公告 / 设置 + 版本号 -->
@@ -93,7 +102,7 @@
           </svg>
           <span class="nav-label" data-i18n="nav.settings">设置</span>
         </button>
-        <div class="sidebar-version" id="sidebarVersion">v2.2.46</div>
+        <div class="sidebar-version" id="sidebarVersion">v2.3.1</div>
       </div>
     </nav>
   </aside>
@@ -324,7 +333,9 @@
             <div class="setting-checks">
               <label class="check"><input id="chkWebhookCapture" type="checkbox" checked><span data-i18n="settings.webhookCapture">采集完成时推送</span></label>
               <label class="check"><input id="chkWebhookNet" type="checkbox" checked><span data-i18n="settings.webhookNet">流量告警时推送</span></label>
+              <label class="check"><input id="chkWebhookSysEvents" type="checkbox"><span data-i18n="settings.webhookSysEvents">检测到系统错误时推送</span></label>
             </div>
+            <small class="webhook-subnote" data-i18n="settings.webhookSysEventsHint">只发送错误数量与类别，不含事件原文、XML 或进程名；默认关闭</small>
             <div class="update-actions">
               <button type="button" class="btn btn-ghost" id="btnWebhookTest" data-i18n="settings.webhookTest">发送测试</button>
               <span class="webhook-note" id="webhookNote" role="status" aria-live="polite"></span>
@@ -337,7 +348,7 @@
           <div class="setting-block">
             <div class="setting-label">
               <strong>PerfCapture</strong>
-              <small>v2.2.46 · 不修改游戏、不装驱动</small>
+              <small>v2.3.1 · 不修改游戏、不装驱动</small>
             </div>
           </div>
 
@@ -898,6 +909,69 @@
       </div>
     </section>
 
+    <!-- ── 系统日志（2.3.0 · P3）：不启动采集也能独立扫描 System / Application 日志；默认关闭 ── -->
+    <section class="page" data-page="syslogs" hidden>
+      <div class="syslogs-wrap">
+        <header class="syslogs-header">
+          <span class="syslogs-eyebrow" data-i18n="syslogs.eyebrow">Event log</span>
+          <div class="syslogs-title-line">
+            <h1 data-i18n="syslogs.title">系统日志</h1>
+            <span class="syslogs-state" id="sysLogState"></span>
+          </div>
+          <p class="syslogs-lead" data-i18n="syslogs.lead">不需要启动采集，直接查看 Windows 记录了什么、可能意味着什么。</p>
+        </header>
+
+        <section class="syslogs-panel" id="sysLogPanel">
+          <div class="syslogs-bar">
+            <label class="check syslogs-toggle">
+              <input id="chkSysLogScan" type="checkbox">
+              <span data-i18n="syslogs.enable">启用系统日志检查</span>
+            </label>
+            <div class="syslogs-seg" id="sysLogRange" role="group" aria-label="时间范围">
+              <button type="button" class="syslogs-seg-btn" data-range="1h" aria-pressed="false" data-i18n="syslogs.range.1h">近 1 小时</button>
+              <button type="button" class="syslogs-seg-btn is-on" data-range="24h" aria-pressed="true" data-i18n="syslogs.range.24h">24 小时</button>
+              <button type="button" class="syslogs-seg-btn" data-range="7d" aria-pressed="false" data-i18n="syslogs.range.7d">7 天</button>
+            </div>
+            <button id="sysLogScanBtn" class="btn btn-primary syslogs-scan" type="button" data-i18n="syslogs.scan">立即扫描</button>
+            <button id="sysLogExportBtn" class="syslogs-export" type="button" data-i18n="syslogs.export">导出</button>
+          </div>
+          <div class="syslogs-alert-row">
+            <label class="check syslogs-toggle"><input id="chkSysLogTrayAlert" type="checkbox"><span data-i18n="syslogs.trayAlert">采集结束发现系统错误时托盘提醒</span></label>
+            <span class="syslogs-alert-hint" data-i18n="syslogs.trayHint">默认关闭；同一份采集报告只提醒一次，不显示事件原文。</span>
+          </div>
+          <div class="syslogs-status" id="sysLogStatus" role="status" aria-live="polite"></div>
+          <div class="syslogs-filters" id="sysLogFilters" hidden>
+            <div class="syslogs-seg" id="sysLogLevel" role="group" aria-label="级别筛选">
+              <button type="button" class="syslogs-seg-btn is-on" data-level="" aria-pressed="true" data-i18n="syslogs.level.all">全部级别</button>
+              <button type="button" class="syslogs-seg-btn" data-level="error" aria-pressed="false" data-i18n="syslogs.level.error">错误</button>
+              <button type="button" class="syslogs-seg-btn" data-level="warn" aria-pressed="false" data-i18n="syslogs.level.warn">警告</button>
+              <button type="button" class="syslogs-seg-btn" data-level="info" aria-pressed="false" data-i18n="syslogs.level.info">信息</button>
+            </div>
+            <div class="syslogs-seg" id="sysLogCat" role="group" aria-label="类别筛选">
+              <button type="button" class="syslogs-seg-btn is-on" data-cat="" aria-pressed="true" data-i18n="syslogs.cat.all">全部类别</button>
+              <button type="button" class="syslogs-seg-btn" data-cat="hardware" aria-pressed="false" data-i18n="syslogs.cat.hardware">硬件</button>
+              <button type="button" class="syslogs-seg-btn" data-cat="power" aria-pressed="false" data-i18n="syslogs.cat.power">电源</button>
+              <button type="button" class="syslogs-seg-btn" data-cat="crash" aria-pressed="false" data-i18n="syslogs.cat.crash">崩溃</button>
+              <button type="button" class="syslogs-seg-btn" data-cat="gpu" aria-pressed="false" data-i18n="syslogs.cat.gpu">显卡</button>
+              <button type="button" class="syslogs-seg-btn" data-cat="cpu" aria-pressed="false" data-i18n="syslogs.cat.cpu">CPU</button>
+              <button type="button" class="syslogs-seg-btn" data-cat="disk" aria-pressed="false" data-i18n="syslogs.cat.disk">磁盘</button>
+            </div>
+            <div class="syslogs-seg" id="sysLogTime" role="group" aria-label="时间筛选">
+              <button type="button" class="syslogs-seg-btn is-on" data-time="" aria-pressed="true" data-i18n="syslogs.time.all">全部时间</button>
+              <button type="button" class="syslogs-seg-btn" data-time="1h" aria-pressed="false" data-i18n="syslogs.time.1h">1 小时内</button>
+              <button type="button" class="syslogs-seg-btn" data-time="24h" aria-pressed="false" data-i18n="syslogs.time.24h">24 小时内</button>
+            </div>
+          </div>
+          <div id="sysLogList" class="syslogs-list" aria-live="polite"></div>
+          <div id="sysLogEmpty" class="syslogs-empty" hidden>
+            <div class="syslogs-empty-main" id="sysLogEmptyMain"></div>
+            <div class="syslogs-empty-sub" id="sysLogEmptySub"></div>
+          </div>
+          <div class="syslogs-caliber" data-i18n="syslogs.caliber">口径：只读系统自带的 System / Application 日志；同一事件 5 分钟内合并；这里说的是「可能相关」，不是故障结论。</div>
+        </section>
+      </div>
+    </section>
+
     <!-- ── 页面五：更新公告（排版与板块照搬 TextAxis 的 updates 页） ── -->
     <section class="page" data-page="updates" hidden>
       <div class="updates-wrap">
@@ -1025,25 +1099,26 @@
 
 <script src="js/util.js"></script>
 <!-- 与 css/extensions.css 同一缓存版本；宿主 Navigate 也带同一查询串。 -->
-<script src="js/i18n.js?v=2.2.46"></script>
+<script src="js/i18n.js?v=2.3.1"></script>
 <script src="js/capture-options.js"></script>
-<script src="js/bridge.js?v=2.2.46"></script>
+<script src="js/bridge.js?v=2.3.1"></script>
 <script src="js/theme.js"></script>
 <script src="js/popup.js"></script>
 <script src="js/capture-help.js"></script>
 <script src="js/terminal.js"></script>
 <script src="js/ui-state.js"></script>
-<script src="js/report.js?v=2.2.46"></script>
+<script src="js/report.js?v=2.3.1"></script>
 <script src="js/updates-data.js"></script>
 <script src="js/updates.js"></script>
 <script src="js/survey-data.js"></script>
 <script src="js/survey.js"></script>
-<script src="js/extensions-data.js?v=2.2.46"></script>
-<script src="js/extensions.js?v=2.2.46"></script>
-<script src="js/realtime.js?v=2.2.46"></script>
-<script src="js/network.js?v=2.2.46"></script>
-<script src="js/netdiag.js?v=2.2.46"></script>
-<script src="js/reports.js?v=2.2.46"></script>
+<script src="js/extensions-data.js?v=2.3.1"></script>
+<script src="js/extensions.js?v=2.3.1"></script>
+<script src="js/realtime.js?v=2.3.1"></script>
+<script src="js/network.js?v=2.3.1"></script>
+<script src="js/netdiag.js?v=2.3.1"></script>
+<script src="js/syslogs.js?v=2.3.1"></script>
+<script src="js/reports.js?v=2.3.1"></script>
 <script src="js/update.js"></script>
 <script src="js/collapse.js"></script>
 <script src="js/split.js"></script>

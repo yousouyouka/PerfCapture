@@ -21,7 +21,8 @@ $script:KnownCommands = @('ready', 'refreshProcs', 'saveSettings', 'openReports'
     # 2.2.35 · P2：网络诊断系统工具（tracert/pathping/rtt/pmtu/wlan，异步 runspace）
     # 2.2.36 · P3：连接级 EStats 深度诊断（需管理员，仅内存）
     # 2.2.37 · P4：iperf3 吞吐压测（工具型扩展，异步 runspace）
-    'netDiagTool', 'netDiagEStats', 'netDiagIperf')
+    # 2.3.0 · 系统日志 P3：独立扫描（只读 System/Application，默认关闭）
+    'netDiagTool', 'netDiagEStats', 'netDiagIperf', 'scanSysLogs')
 
 function Handle-UiMessage($msg) {
     if ($null -eq $msg -or -not $msg.cmd) { return }
@@ -91,6 +92,12 @@ function Handle-UiMessage($msg) {
         catch { Write-AppLog ('iperf3 压测命令失败: ' + $_.Exception.Message) 'WARN' }
         return
     }
+    # 系统日志独立扫描（2.3.0 · P3，宿主侧在 sys-events.ps1；同步快速查询，不阻塞采集）
+    if ($msg.cmd -eq 'scanSysLogs') {
+        try { Start-SysLogScan $msg }
+        catch { Write-AppLog ('系统日志扫描命令失败: ' + $_.Exception.Message) 'WARN' }
+        return
+    }
     try {
         switch ($msg.cmd) {
             'ready' {
@@ -143,7 +150,7 @@ function Handle-UiMessage($msg) {
                 if ($msg.settings) {
                     # 2.2.1 修正：netAlert / netReverseDns / hotkeys 之前漏在循环里，用户改了不落盘
                     foreach ($k in 'theme', 'language', 'seconds', 'minimize', 'sound', 'skip', 'preset', 'customBase', 'warmup',
-                                   'netAlertDayMB', 'netAlertMonthMB', 'netAlertIfMB', 'netKeepDays', 'netBackground', 'netAppUsage', 'netRange', 'netIfFilter', 'netReverseDns', 'netTotalScope', 'webhook', 'hotkeys',
+                                   'netAlertDayMB', 'netAlertMonthMB', 'netAlertIfMB', 'netKeepDays', 'netBackground', 'netAppUsage', 'netRange', 'netIfFilter', 'netReverseDns', 'netTotalScope', 'webhook', 'sysLogScan', 'sysLogAlert', 'hotkeys',
                                    'closeToTray', 'autoStart') {
                         Set-ConfigValue $k $msg.settings.$k
                     }
@@ -253,6 +260,18 @@ function Export-DiagBundle {
         }
         # 3) 设置文件（不含任何密钥：本应用没有密钥）
         if (Test-Path $script:CfgPath) { Copy-Item $script:CfgPath (Join-Path $stage 'PerfCapture.settings.json') -ErrorAction SilentlyContinue }
+        # 4) 系统日志摘要（2.3.1 · P4）：只写类别/时间/次数，不写事件原文、XML 或进程名
+        try {
+            $seRaw = $null
+            if ($script:LastJson -and (Test-Path -LiteralPath $script:LastJson)) {
+                try {
+                    $lastData = Get-Content -LiteralPath $script:LastJson -Raw -Encoding UTF8 | ConvertFrom-Json
+                    if ($lastData -and ($lastData.PSObject.Properties.Name -contains 'sysEvents')) { $seRaw = $lastData.sysEvents }
+                } catch { }
+            }
+            $seText = if (Get-Command Get-SysLogBundleSummaryText -ErrorAction SilentlyContinue) { Get-SysLogBundleSummaryText $seRaw } else { "PerfCapture 系统日志摘要`r`nN/A —— 模块未加载" }
+            [IO.File]::WriteAllText((Join-Path $stage 'sys-events-summary.txt'), $seText, (New-Object Text.UTF8Encoding($true)))
+        } catch { Write-AppLog ('诊断包系统日志摘要写入失败: ' + $_.Exception.Message) 'WARN' }
 
         if (Test-Path $target) { Remove-Item $target -Force -ErrorAction SilentlyContinue }
         Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $target -CompressionLevel Optimal
@@ -474,6 +493,11 @@ $script:Timer.Add_Tick({
                         if (-not $wName) { $wName = '本次采集' }
                         Send-PerfWebhook 'capture' ('采集完成 · ' + $wName + ' · 平均 ' + [string]$data.avg_fps + ' FPS')
                     } catch { }
+                }
+                # 系统日志联动（2.3.1 · P4）：托盘提醒 / webhook 系统错误摘要；默认全关，失败只记日志不影响采集结果
+                if (Get-Command Invoke-SysLogCaptureAlerts -ErrorAction SilentlyContinue) {
+                    try { Invoke-SysLogCaptureAlerts $data ([string]$newFile.BaseName) }
+                    catch { Write-AppLog ('系统日志联动异常: ' + $_.Exception.Message) 'WARN' }
                 }
             }
         }

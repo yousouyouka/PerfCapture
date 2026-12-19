@@ -138,6 +138,8 @@ function Send-PerfWebhook([string]$Event, [string]$Text) {
         if (-not $wh -or -not $wh.enabled) { return }
         if ($Event -eq 'capture' -and $wh.capture -eq $false) { return }
         if ($Event -eq 'netAlert' -and $wh.netAlert -eq $false) { return }
+        # 2.3.1 · P4：系统错误推送独立开关，默认关（老配置没有该键也按关处理）
+        if ($Event -eq 'sysEvents' -and $wh.sysEvents -ne $true) { return }
         $url = [string]$wh.url
         if (-not (Test-WebhookUrl $url)) { return }
         [void](Start-WebhookSend $url ('【PerfCapture】' + $Text) $Event)

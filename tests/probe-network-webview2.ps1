@@ -477,12 +477,15 @@ $r16 = Exec @"
   var on = document.getElementById('chkWebhook');
   var cap = document.getElementById('chkWebhookCapture');
   var net = document.getElementById('chkWebhookNet');
+  var sysEv = document.getElementById('chkWebhookSysEvents');
+  var sysEvHint = card ? card.querySelector('.webhook-subnote') : null;
   var hint = card ? card.querySelector('[data-i18n="settings.webhookHint"]') : null;
   return JSON.stringify({
     inSettings: !!(card && document.querySelector('.page[data-page="settings"]').contains(card)),
     urlW: url ? rect(url).w : 0, cardW: card ? rect(card).w : 0,
     hasOn: !!on, onChecked: on ? on.checked : null,
     hasEvents: !!(cap && net), capChecked: cap ? cap.checked : null,
+    sysEvChecked: sysEv ? sysEv.checked : null, sysEvHint: sysEvHint ? sysEvHint.textContent : '',
     btnText: btn ? btn.textContent.trim() : '',
     hint: hint ? hint.textContent : ''
   });
@@ -492,6 +495,8 @@ Assert ($r16.inSettings -eq $true) 'webhook 设置卡在设置页内'
 Assert ([double]$r16.urlW -gt 200 -and [double]$r16.urlW -le ([double]$r16.cardW + 1)) "URL 输入框占满一行且不溢出（$($r16.urlW) / $($r16.cardW)）"
 Assert ($r16.hasOn -eq $true -and $r16.onChecked -eq $false) 'webhook 开关存在且默认关闭'
 Assert ($r16.hasEvents -eq $true -and $r16.capChecked -eq $true) '两个事件勾选存在且默认为开'
+Assert ($r16.sysEvChecked -eq $false) 'P4：系统错误推送勾选存在且默认关闭'
+Assert ($r16.sysEvHint -match '数量与类别|不含事件原文') 'P4：系统错误推送说明文案已渲染'
 Assert ($r16.btnText -eq '发送测试') "测试按钮文案已渲染（实际 '$($r16.btnText)'）"
 Assert ($r16.hint -match '飞书|企业微信') '说明文案已渲染（不是 key 原文）'
 $r17 = Exec "(function(){ setLanguage('ja-JP'); var t1=document.querySelector('[data-i18n=""settings.webhook""]').textContent.trim(); setLanguage('zh-CN'); return JSON.stringify({ ja: t1 }); })()"
